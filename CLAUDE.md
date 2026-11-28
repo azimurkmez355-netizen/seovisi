@@ -34,6 +34,7 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
   - `test_gecis.py`: toplu şablon geçişi ve SEO geri alma.
   - `test_rapor.py`: aylık rapor, olay kaydı, haftalık tarama.
   - `test_yedek.py`: günlük yedek.
+  - `test_tasima.py`: bilgisayardan sunucuya taşıma (dosyada gizli bilgi yok, hedefin bağlantısı / aboneliği korunur, yanlış mağaza ve bozuk dosya, yönetici yolu HTTP ile).
   - `test_yonetim.py`: yönetici parolası, çerezi ve hata listesi.
   - `test_ortam.py`: ortam değişkenlerinden sunucu ayarları ve yönetici parolası, müşteri adresi başlığı (`SEOVISI_IP_BASLIGI`).
   - `test_silme.py`: uygulama kaldırılınca işaretleme, iptal ve süre dolunca silme (geçici klasörde).
@@ -80,6 +81,7 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
 | `baglanti.py` | Kırık bağlantı taraması: herkese açık siteyi gezer (ana sayfa, site haritası, robots.txt); ağ erişimi dışarıdan verilir. |
 | `rapor.py` | Aylık rapor hesabı: olay sayıları ve durum fotoğraflarının ay başı / ay sonu karşılaştırması. |
 | `yedek.py` | Günlük yedek: data klasörünün tutarlı zip kopyası (anahtar hariç), eski yedeklerin silinmesi. |
+| `tasima.py` | Bir mağazanın verisini bir kurulumdan ötekine taşıma dosyası (zip): dışarı verme, denetleyip açma, ayarları birleştirme, yerleştirme. |
 | `yonetim.py` | Yönetici paneli yardımcıları: parola karması (`data/yonetici.json`), oturum çerezi, kayıtlardaki hatalar. |
 | `eknot.py` | Ek not: ürün açıklamasının sonuna eklenen not ve bağlantının HTML'i, tanınması / çıkarılması, SEO etkisi (yalnızca hesaplar). |
 | `blog.py` | Blog yazarı: ürün başına Ideasoft'un 13 blog kuralını tutan yazı (6 biçim), başlık / meta / özet, yoğunluk ayarı, iç bağlantılar, ürün kartı, blog görseli ayarları. Yalnızca hesaplar. |
@@ -151,6 +153,18 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
   (`THROTTLE.bugun`), son işlem ve son 7 günün hataları (`islem.log`'daki `[err]` satırları). Hiç giriş yapmamış mağazanın
   klasörüne ayar yazılmaz (`tenant()` çağrılmaz). Abonelik `AB.yaz(..., kaynak="yonetici")` ile yazılır.
 - İstek işlenirken beklenmeyen hata (500) mağazanın kaydına `err` olarak düşer; yönetici panelinde görünür.
+
+### Bilgisayardan sunucuya taşıma (`tasima.py`, `app.py` "taşıma" bölümü)
+
+- Bilgisayardaki kurulum Ayarlar > Bağlantı'da "Taşıma dosyasını indir" (`/api/tasima/indir`, `tasima_dosyasi()`): `durum.db`nin
+  tutarlı kopyası, bağlantı ve gizli bilgiler (`TS.BAGLANTI`) çıkarılmış ayarlar, o anki şablon (kaydedilmemişse bilgisayarda bantlı,
+  sunucuda sade olurdu), logo. Ürün fotoğrafı önbelleği (`blog_gorsel/`) alınmaz.
+- Yönetici panelinde mağazanın çekmecesinde "Bilgisayardan veri taşı" (`/yonetim/api/tasima?magaza=<klasör>`, gövde ham zip, en çok
+  `TASIMA_MAX`; `H._dosyaya_al` belleğe almadan geçici dosyaya yazar). Mağaza en az bir kez giriş yapmış olmalı; dosya başka
+  adresli mağazanınsa (www farkı hariç) 409 döner, yönetici onaylarsa `zorla=1`. İş süren mağazaya yüklenmez.
+- Yerleştirme `_tenants_lock` altında: mağaza bellekten çıkarılır, veritabanı kapanır, eskiler `tasima_onceki-<zaman>/` altına
+  kopyalanır, ayarlar `TS.birlestir` ile (hedefin bağlantısı kalır; otopilot ve periyodik blog yayını kapalı gelir: iki kurulum
+  aynı işi iki kez yapmasın). Abonelik ve `islem.log` değişmez.
 
 ### Uygulama kaldırılınca veri silme (`app.py`, aynı adlı bölüm)
 

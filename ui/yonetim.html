@@ -252,6 +252,11 @@ td:first-child{white-space:normal;min-width:190px;max-width:250px}
 .hizli{display:flex;gap:6px;flex-wrap:wrap}
 .msgline{margin:14px 0 0;font-weight:600;padding:11px 14px;border-radius:12px}
 .msgline.ok{color:var(--ok);background:var(--ok-soft)} .msgline.bad{color:var(--bad);background:var(--bad-soft)}
+.tasi{margin-top:24px;border:1px solid var(--line,#e3e7ef);background:#f7f9fd;border-radius:16px;padding:18px}
+.tasi h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14.5px}
+.tasi p{margin:0 0 12px;color:var(--ink2);font-size:13.5px}
+.tasi .act{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tasi input[type=file]{flex:1;min-width:0;font-size:13px}
 .sil{margin-top:24px;border:1px solid #f6cfc9;background:#fff8f7;border-radius:16px;padding:18px}
 .sil h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:14.5px;color:var(--bad)}
 .sil p{margin:0 0 12px;color:var(--ink2);font-size:13.5px}
@@ -450,6 +455,16 @@ td:first-child{white-space:normal;min-width:190px;max-width:250px}
       </div>
     </form>
     <p class="msgline" id="y-form-msg" hidden></p>
+    <div class="tasi" id="y-tasi" hidden>
+      <h3><svg class="i" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>Bilgisayardan veri taşı</h3>
+      <p>Bilgisayardaki seovisi'nin Ayarlar &gt; Bağlantı ekranından indirilen taşıma dosyasını yükleyin. Gönderilen blog yazıları,
+        SEO yedekleri, geri alma bilgileri, ayarlar ve logo bu mağazaya gelir; sunucudaki bağlantı ve abonelik değişmez.
+        Şimdiki veriler mağaza klasöründe saklanır. Otopilot ve periyodik blog yayını kapalı gelir.</p>
+      <div class="act">
+        <input id="y-tasi-dosya" type="file" accept=".zip,application/zip">
+        <button class="btn pri" type="button" id="y-tasi-btn">Yükle ve taşı</button>
+      </div>
+    </div>
     <div class="sil" id="y-sil" hidden>
       <h3><svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>Mağazanın verileri</h3>
       <p id="y-sil-not"></p>
@@ -707,6 +722,8 @@ function cekmeceKapat() {
 function silCiz(r) {
   SECILI = r ? r.id : '';
   $('#y-sil').hidden = !r;
+  $('#y-tasi').hidden = !(r && r.giris);
+  $('#y-tasi-dosya').value = '';
   if (!r) return;
   $('#y-sil-onay').value = '';
   $('#y-iptal-kutu').hidden = !r.kaldirildi;
@@ -802,6 +819,30 @@ $('#y-sil-btn').addEventListener('click', async () => {
     await api('/yonetim/api/sil', {magaza: SECILI, onay: $('#y-sil-onay').value});
     cekmeceKapat(); await yukle(); tost('Mağazanın verileri silindi.');
   } catch (x) { formMesaj(x.message, false); }
+});
+$('#y-tasi-btn').addEventListener('click', async () => {
+  const f = $('#y-tasi-dosya').files[0], b = $('#y-tasi-btn');
+  if (!f) { formMesaj('Önce taşıma dosyasını seçin.', false); return; }
+  if (!confirm(`${f.name} bu mağazaya yüklenecek; mağazanın sunucudaki kayıtlarının yerini alacak. Devam edilsin mi?`)) return;
+  b.disabled = true; b.textContent = 'Yükleniyor…';
+  try {
+    const gonder = async zorla => {
+      const r = await fetch('/yonetim/api/tasima?magaza=' + encodeURIComponent(SECILI) + (zorla ? '&zorla=1' : ''),
+        {method: 'POST', headers: {'X-Seovisi': '1', 'Content-Type': 'application/zip'}, body: f});
+      return [r, await r.json().catch(() => ({}))];
+    };
+    let [r, j] = await gonder(false);
+    if (r.status === 409 && j.farkli) {
+      if (!confirm(j.error + ' İkisi aynı mağaza mı? Eminseniz Tamam düğmesine basın.')) { formMesaj('Taşıma yapılmadı.', false); return; }
+      [r, j] = await gonder(true);
+    }
+    if (r.status === 401 && j.giris) { girisGoster(j.parola_var); return; }
+    if (!r.ok) throw new Error(j.error || (r.status === 413 ? 'Dosya çok büyük.' : 'Hata ' + r.status));
+    const n = j.sayilar || {};
+    await yukle(); silCiz(j.magaza);
+    formMesaj(`Taşındı (${tarih(j.tarih)} tarihli dosya): ${sayi(n.seo)} SEO kaydı, ${sayi(n.blog)} blog yazısı (${sayi(n.blog_gonderildi)} gönderilmiş).`, true);
+  } catch (x) { formMesaj(x.message, false); }
+  finally { b.disabled = false; b.textContent = 'Yükle ve taşı'; }
 });
 $('#y-iptal').addEventListener('click', async () => {
   try {

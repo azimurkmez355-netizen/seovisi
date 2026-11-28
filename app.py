@@ -22,6 +22,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -46,6 +47,7 @@ import kopya as KP  # noqa: E402
 import baglanti as BG  # noqa: E402
 import rapor as RP  # noqa: E402
 import yedek as YD  # noqa: E402
+import tasima as TS  # noqa: E402
 import yonetim as YN  # noqa: E402
 import eknot as EN  # noqa: E402
 import blog as BL  # noqa: E402
@@ -4411,6 +4413,10 @@ class TooLarge(Exception):
     pass
 
 
+class FarkliMagaza(ValueError):
+    """Taşıma dosyası başka adresli bir mağazanın; yönetici aynı mağaza olduğunu onaylarsa yine yüklenir."""
+
+
 class RateLimit:
     """Aynı adresten belirli sürede en çok n deneme."""
 
@@ -4689,6 +4695,65 @@ def yonetim_abonelik(form):
     return yonetim_satiri(tid)
 
 
+# ================================================= taşıma (bilgisayardaki kurulumdan sunucuya)
+#
+# Bilgisayardaki kurulum Ayarlar'dan taşıma dosyasını indirir (/api/tasima/indir); yönetici panelinde mağazanın çekmecesinden
+# sunucuya yüklenir (/yonetim/api/tasima). Hedef mağazanın bağlantısı, aboneliği ve kaydı korunur; ayrıntı tasima.py.
+
+TASIMA_MAX = 1024 * 1024 * 1024    # taşıma dosyası (sıkıştırılmış veritabanı); diğer isteklerin sınırı MAX_BODY
+
+
+def tasima_dosyasi():
+    """O anki mağazanın taşıma dosyası: (zip baytları, dosya adı)."""
+    t = current()
+    with t.cfg.lock:
+        ayar = dict(t.cfg.d)
+    ayar["sablon"] = sablon()      # kaydedilmemiş şablon bilgisayarda bantlı, sunucuda sade olurdu: o anki hâli gider
+    magaza = store_host(CFG.get("store"))
+    ad = f"seovisi-tasima-{tenant_id(magaza) if magaza else t.id}-{datetime.now():%Y%m%d-%H%M}.zip"
+    return TS.disari(t.dir, ayar, magaza), ad
+
+
+def yonetim_tasima(tid, zip_yolu, zorla=False):
+    """Taşıma dosyasını sunucudaki mağazaya yükler. Mağaza en az bir kez giriş yapmış olmalı. Dosya başka adresli bir
+    mağazanınsa (aynı mağaza iki adresle girilmiş olabilir) yalnızca yöneticinin onayıyla (zorla) yüklenir."""
+    if not known_tenant(tid):
+        raise ValueError("Mağaza sunucuda henüz giriş yapmadı; önce mağaza panelden bir kez giriş yapmalı.")
+    t = tenant(tid)
+    calisma = tempfile.mkdtemp(prefix="tasima-", dir=t.dir)
+    prev = getattr(_cur, "t", None)
+    try:
+        bilgi, gelen = TS.ac(zip_yolu, calisma)
+        with t.cfg.lock:
+            mevcut = dict(t.cfg.d)
+        magaza = store_host(mevcut.get("store"))
+        if not zorla and not TS.ayni_magaza(bilgi, magaza):
+            raise FarkliMagaza(f"Dosya {bilgi.get('magaza') or 'adı bilinmeyen bir'} adresli mağazaya ait; seçilen mağazanın "
+                               f"adresi {magaza or tid}.")
+        with _tenants_lock:            # bu sırada kimse mağazayı yeniden açamaz (zamanlayıcı da beklemeli)
+            if any(getattr(t, k).running for k, _ in _IS_ADI):
+                raise ValueError("Mağazada süren bir iş var; bitince yeniden deneyin.")
+            _tenants.pop(tid, None)
+            with t.dbi.lock:
+                t.dbi.c.close()
+            onceki = TS.yerlestir(t.dir, calisma)
+            c = Config(t.path("ayarlar.json"))
+            with c.lock:
+                c.d.clear()
+                c.d.update(dict(DEFAULT_CFG, **TS.birlestir(gelen, mevcut)))
+            c.save()
+        _cur.t = tenant(tid)
+        s = bilgi.get("sayilar") or {}
+        log(f"Bilgisayardaki kurulumdan veri taşındı ({bilgi.get('tarih')}): {s.get('seo', 0)} SEO kaydı, "
+            f"{s.get('blog', 0)} blog yazısı ({s.get('blog_gonderildi', 0)} gönderilmiş). Önceki veriler: "
+            f"{os.path.basename(onceki)}. Otopilot ve periyodik blog yayını kapatıldı.", "warn")
+        print(f"Yönetici paneli: {tid} mağazasına taşıma dosyası yüklendi.", flush=True)
+    finally:
+        _cur.t = prev
+        shutil.rmtree(calisma, ignore_errors=True)
+    return {"magaza": yonetim_satiri(tid), "tarih": bilgi.get("tarih"), "sayilar": bilgi.get("sayilar") or {}}
+
+
 def local_store():
     """Yerel kipte açılacak mağaza: en son kullanılan, yoksa ilk bulunan, hiç yoksa yeni bir 'yerel' klasörü."""
     tid = SRV.get("yerel")
@@ -4772,6 +4837,28 @@ class H(BaseHTTPRequestHandler):
                 self.send_header(k, one)
         self.end_headers()
         self.wfile.write(body)
+
+    def _dosyaya_al(self, sinir):
+        """Büyük gövdeyi (taşıma dosyası) belleğe almadan geçici dosyaya yazar. Dönüş: dosyanın yolu (çağıran siler)."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise TooLarge()
+        if not 0 < n <= sinir:
+            raise TooLarge()
+        fd, yol = tempfile.mkstemp(suffix=".zip", dir=DATA)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                while n:
+                    parca = self.rfile.read(min(n, 1024 * 1024))
+                    if not parca:
+                        raise ValueError("Dosya yarım geldi; yeniden deneyin.")
+                    f.write(parca)
+                    n -= len(parca)
+        except BaseException:
+            os.remove(yol)
+            raise
+        return yol
 
     def _body(self):
         try:
@@ -4937,6 +5024,18 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, yonetim_durum())
         if p == "/yonetim/api/hatalar" and method == "GET":
             return self._send(200, {"hatalar": yonetim_hatalar()})
+        if p == "/yonetim/api/tasima" and method == "POST":
+            try:
+                tid = _yonetim_magaza(q)
+                yol = self._dosyaya_al(TASIMA_MAX)
+                try:
+                    return self._send(200, dict(yonetim_tasima(tid, yol, q.get("zorla") == "1"), ok=True))
+                finally:
+                    os.remove(yol)
+            except FarkliMagaza as e:
+                return self._send(409, {"error": str(e), "farkli": True})
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
         islem = {"/yonetim/api/abonelik": yonetim_abonelik, "/yonetim/api/sil": yonetim_sil,
                  "/yonetim/api/silme_iptal": yonetim_silme_iptal}.get(p)
         if islem and method == "POST":
@@ -5133,6 +5232,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/cat/group":
             g = CATSCAN.group(int(q.get("i") or -1))
             return self._send(200, g or {"error": "Bulunamadı"})
+        if p == "/api/tasima/indir":       # bilgisayardaki kurulumdan sunucuya taşıma dosyası (gizli bilgi içermez)
+            veri, ad = tasima_dosyasi()
+            return self._send(200, veri, "application/zip", {"Content-Disposition": f'attachment; filename="{ad}"'})
         if p == "/api/cat/csv":
             kind = q.get("kind") if q.get("kind") in ("wrong", "uncat", "newcats", "categories") else "wrong"
             name = {"wrong": "yanlis_kategori", "uncat": "kategorisiz", "newcats": "yeni_kategori_onerileri",

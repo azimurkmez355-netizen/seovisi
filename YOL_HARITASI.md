@@ -205,6 +205,7 @@ Programın geri kalanı yalnızca kapıyla konuşur. Ideasoft'un cevabı ne olur
 - [ ] (S) Sunucu: deneme döneminde Railway (Avrupa bölgesi), gerçek satışta Türkiye'de sanal sunucu (KVKK)
   - [x] (K) Railway uyarlaması: `railway.json`, PORT, ayarlar ve yönetici parolası ortam değişkeninden, X-Real-IP (KURULUM.md A)
   - [ ] (S) Railway hesabı, proje, disk, değişkenler, alan adı, yedek
+  - [x] (K) Bilgisayardaki kurulumdan sunucuya bir kerelik veri taşıma (Ayarlar > Bağlantı'dan dosya, yönetici panelinden yükleme)
 - [x] (K) Bugünkü yapı kalır (standart kütüphane, mağaza başına SQLite); FastAPI / PostgreSQL mağaza sayısı büyüyünce yeniden değerlendirilir
 - [x] (K) Ideasoft bağlantısı platform adaptörü arkasına (`platformlar/`; ortak alan adlarına çeviri ikinci altyapı eklenirken)
 - [x] (K) Docker, Caddy ile HTTPS, app.seovisi.com.tr; test ve canlı ortam (KURULUM.md)
