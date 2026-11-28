@@ -108,11 +108,11 @@ class Yazar(unittest.TestCase):
         self.assertIn('href="https://www.instagram.com/usta.pazar/"', p["content"])
         self.assertIn("@UstaPazar", p["content"])
         self.assertNotIn("javascript", p["content"])
-        self.assertGreater(p["content"].index("Bizi takip edin"), p["content"].index("ekibi tarafından"))
+        self.assertGreater(p["content"].index("Bizi sosyal medyada takip edin"), p["content"].index("ekibi tarafından"))
         self.assertIn('target="_blank"', p["content"])   # en altta
         # ağların kendi logoları (emoji değil: Ideasoft 4 baytlık karakteri bozar), sitenin kartlarıyla uyumlu beyaz kutu
-        self.assertIn("https://cdn.simpleicons.org/instagram/ffffff", p["content"])
-        self.assertIn("https://cdn.simpleicons.org/youtube/ffffff", p["content"])
+        self.assertIn("https://cdn.simpleicons.org/instagram", p["content"])
+        self.assertIn("https://cdn.simpleicons.org/youtube", p["content"])
         self.assertIn('id="seovisi-sosyal"', p["content"])
         self.assertFalse(any(ord(ch) > 0xFFFF for ch in p["content"]))
         self.assertEqual(p["score"]["yuzde"], 100)
@@ -137,20 +137,54 @@ class Yazar(unittest.TestCase):
         # ayar değişince yazı eski sayılır (iz değişir)
         self.assertNotEqual(p["sosyal_iz"], BL.yaz(URUN, DETAY, prof={"magaza": "Ustapazar"}, sosyal=s)["sosyal_iz"])
 
+    def test_uzun_urunde_kutular_yaziya_girer(self):
+        """Gerçek Bosch ürünü gibi uzun teknik listeli üründe de hizmetler kutusu ve sosyal medya kartı düşmez (ilk sürümde
+        kutuların HTML'i yoğunluğu %2,25'in altına çektiği için ikisi de yazıdan atılıyordu)."""
+        spec = "".join(f"<li>{a}: {b}</li>" for a, b in [
+            ("Akü gerilimi", "18 V"), ("Tork, maks.", "1600 Nm"), ("Başlangıç torku", "2200 Nm"), ("Rölanti devri", "0-1300 dev/dak"),
+            ("Darbe sayısı", "0-2300 dev/dak"), ("Ağırlık", "3,4 kg"), ("Uzunluk", "219 mm"), ("Akü kapasitesi", "8,0 Ah"),
+            ("Akü tipi", "ProCORE18V"), ("Şarj süresi", "73 dk"), ("Titreşim", "8,5 m/s²"), ("Uç girişi", "3/4 dış kare")])
+        det = ("<p>Ağır sanayi, çelik yapı montajı ve otomotiv servisleri için tasarlanmış güçlü bir akülü darbeli somun sıkma "
+               "makinesidir. Kompakt gövdesi ve yüksek torku ile zorlu bağlantılarda bile hızlı sonuç verir.</p>"
+               f"<h3>Teknik Özellikler</h3><ul>{spec}</ul><h3>Kutu İçeriği</h3><ul><li>2 x ProCORE18V 8.0Ah akü</li>"
+               "<li>GAL 18V-160 C şarj cihazı</li><li>L-BOXX 238</li></ul>")
+        urun = {"id": 5, "name": "Bosch Professional GDS 18V-1600 HC Çift Akülü 8 Ah Somun Sıkma Makinesi", "sku": "06019M1002",
+                "barcode": "4053423246377", "slug": "gds-18v-1600-hc"}
+        s = {"instagram": "https://www.instagram.com/usta.pazar/", "youtube": "https://www.youtube.com/@UstaPazar",
+             "tiktok": "https://www.tiktok.com/@usta.pazar"}
+        h = BL.hizmet_ayar({"adres": "https://www.ustapazar.com/sayfa/hizmetler"})
+        for bicim in BL.SIRA:
+            p = BL.yaz_tam(urun, det, bicim=bicim, bicim_sabit=True, prof={"magaza": "Ustapazar"}, method="panel", sosyal=s,
+                           hizmet=h, kategori={"ad": "Akülü Darbeli Somun Sıkma Makineleri", "slug": "x"})
+            self.assertIn('id="seovisi-hizmet"', p["content"], bicim)
+            self.assertIn('id="seovisi-sosyal"', p["content"], bicim)
+            self.assertIn(p["keyword"] + " ve diğer Bosch", ST.strip_tags(p["content"]))      # {urun} hedef kelimeyle
+            self.assertEqual(p["score"]["yuzde"], 100, bicim)
+        # ilk sürümün kaydedilmiş metni yeni (kısa, hedef kelimeli) metne çevrilir
+        self.assertIn("{urun}", BL.hizmet_ayar({"metin": BL._HIZMET_ESKI})["metin"])
+
     def test_kategoriye_gore_renk_grubu(self):
         g = BL.gorsel_ayar({})["gruplar"]
         self.assertEqual(BL.renk_grubu(["Bosch Profesyonel › Akülü Aletler"], g), "mavi")
         self.assertEqual(BL.renk_grubu(["Dremel › Oyma/Gravür/Kanal Açma"], g), "mavi")
         self.assertEqual(BL.renk_grubu(["Bosch Bahçe Ekipmanları"], g), "yesil")
-        self.assertEqual(BL.renk_grubu(["Bosch Ölçme Aletleri › Profesyonel Ölçüm Aletleri"], g), "kirmizi")
-        self.assertEqual(BL.renk_grubu(["Bosch Profesyonel › Manuel El Aletleri › Ölçüm Aletleri"], g), "kirmizi")
+        self.assertEqual(BL.renk_grubu(["Bosch Ölçme Aletleri › Profesyonel Ölçüm Aletleri"], g), "mavi")     # ölçme kırmızı değil
+        self.assertEqual(BL.renk_grubu(["Bosch Profesyonel › Manuel El Aletleri › Ölçüm Aletleri"], g), "mavi")
+        self.assertEqual(BL.renk_grubu(["Bosch Ölçme Aletleri"], g), "mavi")
+        self.assertEqual(BL.renk_grubu(["Bosch Hafif Hizmet › Ölçüm Aletleri"], g), "yesil")
         self.assertEqual(BL.renk_grubu(["Bosch Aksesuarlar › Aküler", "Bosch Profesyonel"], g), "beyaz")  # aksesuar önce
         self.assertEqual(BL.renk_grubu(["Diğer Markalar"], g), "")
         a = BL.gorsel_ayar({"gruplar": [{"id": "mavi", "zemin": "#123456", "kelimeler": " makita ,  "}, {"id": "yok"}],
                             "kat_renk": False, "logo": "<script>"})
         mavi = next(x for x in a["gruplar"] if x["id"] == "mavi")
         self.assertEqual((mavi["zemin"], mavi["kelimeler"], a["kat_renk"], a["logo"]), ("#123456", "makita", False, ""))
-        self.assertEqual([x["id"] for x in a["gruplar"]], ["beyaz", "kirmizi", "yesil", "mavi"])
+        self.assertEqual([x["id"] for x in a["gruplar"]], ["beyaz", "yesil", "mavi"])
+        # ilk sürümde kaydedilmiş varsayılanlar (kırmızı grup, eski mavi kelimeleri) yenilerine döner
+        eski = BL.gorsel_ayar({"gruplar": [{"id": "kirmizi", "kelimeler": "ölçme, ölçüm"},
+                                           {"id": "mavi", "zemin": "#0b4a8b", "kelimeler": "profesyonel, professional, dremel"}]})
+        self.assertEqual([x["id"] for x in eski["gruplar"]], ["beyaz", "yesil", "mavi"])
+        self.assertIn("ölçme", eski["gruplar"][2]["kelimeler"])
+        self.assertEqual(eski["gruplar"][2]["zemin"], "#0a4f9e")
 
     def test_gonderilecek_kayit(self):
         p = BL.yaz(URUN, DETAY, bicim="inceleme", prof={"magaza": "Ustapazar"}, method="panel")

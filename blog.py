@@ -27,7 +27,7 @@ import profil as PR
 import seo_machine as SM
 import seo_text as ST
 
-SURUM = 9   # yazar değiştikçe artar; eski hazırlıklar "eski" görünür
+SURUM = 13  # yazar değiştikçe artar; eski hazırlıklar "eski" görünür
 
 # mağaza vitrinindeki adreslerin önekleri (Ideasoft); iç bağlantılar bunlarla kurulur
 YOLLAR = {"urun": "/urun/", "kategori": "/kategori/", "blog": "/blog/", "blog_ana": "/blog"}
@@ -382,7 +382,7 @@ def _render(bloklar, kw, renk, link):
             out.append(f'<div style="background:{renk};color:#fff;padding:22px 26px;margin:34px 0 24px;border-radius:10px">'
                        f'<p style="color:#fff;margin:0 0 12px">{_e(metin)}</p>{a}</div>')
         elif tur == "sosyal":
-            out.append(_sosyal_html(v[0], v[1], renk, v[2] if len(v) > 2 else "#e30613"))
+            out.append(_sosyal_html(v[0], v[1], renk, v[2] if len(v) > 2 else "#e30613", v[3] if len(v) > 3 else ""))
         elif tur == "hizmet":
             out.append(_hizmet_html(v, renk))
         elif tur == "ilgili":
@@ -480,7 +480,7 @@ SOSYAL = {
     "tiktok": ("TikTok", "tiktok", "#000000"),
     "facebook": ("Facebook", "facebook", "#1877f2"),
 }
-SIMGE_ADRES = "https://cdn.simpleicons.org/{}/ffffff"
+SIMGE_ADRES = "https://cdn.simpleicons.org/{}"     # ağın kendi rengiyle
 _SOSYAL_ADRES = {"instagram": r"https://(www\.)?instagram\.com/[A-Za-z0-9_.]+/?", "youtube": r"https://(www\.)?youtube\.com/[@A-Za-z0-9_./-]+",
                  "tiktok": r"https://(www\.)?tiktok\.com/@[A-Za-z0-9_.]+/?", "facebook": r"https://(www\.)?facebook\.com/[A-Za-z0-9_.-]+/?"}
 
@@ -512,24 +512,20 @@ def sosyal_izi(liste):
 _Z = "&#8203;"     # boş span'ı editör silmesin diye görünmez karakter
 
 
-def _sosyal_html(magaza, liste, renk, vurgu="#e30613"):
-    """Sitenin kartlarıyla uyumlu beyaz kutu (üstte vurgu renginde çizgi); her ağ için ağın logosu, kendi renginde yuvarlak
-    zeminde, yanında adı. Stiller kısa tutulur: Ideasoft HTML'deki stilleri de kelime sayar."""
+def _sosyal_html(magaza, liste, renk, vurgu="#e30613", kw=""):
+    """Açık gri modern kart; her ağ kendi renginde ayrı bir düğme (beyaz logo ve adı). Alt yazıda hedef kelime bir kez geçer
+    (yoğunluğa katkı). HTML kısa tutulur: Ideasoft stilleri, adresleri ve etiket özelliklerini de kelime sayar; ağır kart
+    yoğunluk tutmayınca yazıdan düşer. Resme iç boşluk / stil verilmez (sitelerdeki box-sizing simgeyi küçültür)."""
     dugmeler = "".join(
-        f'<a href="{_e(u)}" target="_blank" rel="noopener" title="{_e(SOSYAL[k][0])} {_e(t)}" style="display:inline-block;'
-        'margin:5px;padding:7px 18px 7px 7px;border:1px solid #e3e8ef;border-radius:99px;background:#fff;color:#16161a;'
-        f'font-weight:600;text-decoration:none"><span style="display:inline-block;width:38px;height:38px;line-height:38px;'
-        f'border-radius:99px;background:{SOSYAL[k][2]};text-align:center;vertical-align:middle">'
-        f'<img src="{SIMGE_ADRES.format(SOSYAL[k][1])}" alt="{_e(SOSYAL[k][0])}" width="20" height="20" '
-        f'style="width:20px;height:20px;vertical-align:middle"></span> {_e(SOSYAL[k][0])}</a>' for k, u, t in liste)
-    # simge zemini ayrı kutuda: sitelerin çoğundaki box-sizing kuralı, resme verilen iç boşlukla simgeyi noktaya küçültüyordu
-    kim = f"{magaza} hesaplarını" if magaza else "hesaplarımızı"
-    return (f'<div id="seovisi-sosyal" style="margin:30px 0 10px;padding:26px 20px;border-radius:18px;background:#fff;'
-            f'border:1px solid #e3e8ef;border-top:4px solid {vurgu};text-align:center;{YAZI}">'
-            f'<p style="margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:2px;color:{vurgu}">SOSYAL MEDYA</p>'
-            f'<p style="margin:0 0 6px;font-size:24px;font-weight:700;color:{renk}">Bizi takip edin</p>'
-            f'<p style="margin:0 0 14px;color:#5b6475">Yeni ürünler, kullanım videoları ve pratik ipuçları için {_e(kim)} '
-            f'takip edin.</p><p style="margin:0">{dugmeler}</p></div>')
+        f'<a href="{_e(u)}" target="_blank" style="display:inline-block;margin:5px;padding:11px 22px;border-radius:12px;'
+        f'background:{SOSYAL[k][2]};color:#fff;text-decoration:none"><img src="{SIMGE_ADRES.format(SOSYAL[k][1])}/ffffff" '
+        f'alt="" width="22" height="22" align="absmiddle" hspace="4"> <b>{_e(SOSYAL[k][0])}</b></a>' for k, u, _ in liste)
+    konu = f"{kw} kullanım videoları" if kw else "Kullanım videoları"
+    return ('<div id="seovisi-sosyal" style="margin:28px 0 10px;padding:28px 18px;border-radius:20px;background:#f3f5f9;'
+            'text-align:center">'
+            f'<p style="margin:0 0 4px;font-size:24px;font-weight:800;color:{renk}">Bizi sosyal medyada takip edin</p>'
+            f'<p style="margin:0 0 16px">{_e(konu)}, kampanyalar ve yeni ürünler önce sosyal medya hesaplarımızda.</p>'
+            f'<p style="margin:0">{dugmeler}</p></div>')
 
 
 # ---------------------------------------------------------------- hizmetler kutusu (sosyal medyanın üstü)
@@ -538,11 +534,16 @@ def _sosyal_html(magaza, liste, renk, vurgu="#e30613"):
 HIZMET_VARSAYILAN = {
     "acik": True, "adres": "", "kosul": "bosch", "rozet": "{magaza} Destek",
     "baslik": "Bosch Hizmetleri ile ürününüz güvende",
-    "metin": "Bosch ürününüzü satın aldıktan sonra da yanınızdayız. Mavi seri Professional ürünlerinizi PRO360, yeşil seri "
-             "ürünlerinizi MyBosch üzerinden kaydedin; makine, akü ve şarj cihazlarında 1 yıl ek garantiden yararlanın. "
-             "Kayıt için satın alma tarihinden itibaren 30 gününüz var. Size en yakın yetkili servisi de tek tıkla bulabilirsiniz.",
+    "metin": "{urun} ve diğer Bosch ürünlerinizi PRO360 (mavi seri) ya da MyBosch (yeşil seri) üzerinden kaydedin; makine, "
+             "akü ve şarj cihazlarında 1 yıl ek garantiden yararlanın. Kayıt için satın alma tarihinden itibaren 30 gününüz var.",
     "dugme": "Bosch Hizmetlerini inceleyin",
 }
+
+
+# ilk sürümün metni (kaydedilmiş ayarlarda duruyor): yeni varsayılana çevrilir
+_HIZMET_ESKI = ("Bosch ürününüzü satın aldıktan sonra da yanınızdayız. Mavi seri Professional ürünlerinizi PRO360, yeşil seri "
+                "ürünlerinizi MyBosch üzerinden kaydedin; makine, akü ve şarj cihazlarında 1 yıl ek garantiden yararlanın. "
+                "Kayıt için satın alma tarihinden itibaren 30 gününüz var. Size en yakın yetkili servisi de tek tıkla bulabilirsiniz.")
 
 
 def hizmet_ayar(d):
@@ -554,6 +555,8 @@ def hizmet_ayar(d):
     for k, n in (("rozet", 40), ("baslik", 90), ("metin", 600), ("dugme", 50), ("kosul", 60)):
         if k in d:
             out[k] = re.sub(r"\s+", " ", str(d.get(k) or "")).strip()[:n]
+    if out["metin"] == _HIZMET_ESKI:
+        out["metin"] = HIZMET_VARSAYILAN["metin"]
     for k in ("baslik", "metin", "dugme"):
         out[k] = out[k] or HIZMET_VARSAYILAN[k]
     u = str(d.get("adres") or "").strip()
@@ -578,17 +581,21 @@ def hizmet_izi(h):
 
 
 def _hizmet_html(v, renk):
-    """Sitenin "Bosch Hizmetleri" bölümüne benzeyen koyu kutu: kırmızı rozet, başlık, metin ve beyaz düğme."""
-    h, magaza, vurgu = v
+    """Modern destek kartı: yazının renginden açığına geçişli koyu zemin, küçük harf aralıklı etiket, büyük başlık ve vurgu
+    renginde (kırmızı) düğme. {urun}: hedef kelime (yoğunluğa katkı), {magaza}: mağaza adı. Stiller kısa (Ideasoft stilleri
+    de kelime sayar)."""
+    h, magaza, vurgu = v[:3]
+    kw = v[3] if len(v) > 3 else ""
     rozet = (h.get("rozet") or "").replace("{magaza}", magaza or "").strip()
-    rozet_html = (f'<p style="margin:0 0 10px"><span style="padding:6px 13px;border-radius:99px;background:{vurgu};color:#fff;'
-                  f'font-size:12px;font-weight:600;letter-spacing:1px">{_e(rozet)}</span></p>') if rozet else ""
-    return (f'<div id="seovisi-hizmet" style="margin:40px 0 14px;padding:26px 24px;border-radius:18px;background:{renk};'
-            f'color:#fff;{YAZI}">{rozet_html}'
-            f'<p style="margin:0 0 8px;font-size:24px;line-height:1.3;font-weight:700;color:#fff">{_e(h["baslik"])}</p>'
-            f'<p style="margin:0 0 18px;color:#fff">{_e(h["metin"].replace("{magaza}", magaza or "mağazamız"))}</p>'
-            f'<a href="{_e(h["adres"])}" style="display:inline-block;padding:13px 26px;border-radius:99px;background:#fff;'
-            f'color:{renk};font-weight:600;text-decoration:none">{_e(h["dugme"])} <b style="color:{vurgu}">&#8594;</b></a></div>')
+    rozet_html = (f'<p style="margin:0;font-size:12px;font-weight:700;letter-spacing:2px;color:#ffd0d3">{_e(rozet)}</p>'
+                  if rozet else "")
+    metin = h["metin"].replace("{magaza}", magaza or "mağazamız").replace("{urun}", kw or "Bu ürün")
+    return (f'<div id="seovisi-hizmet" style="margin:36px 0 14px;padding:28px;border-radius:20px;'
+            f'background:linear-gradient(135deg,{renk},{_acik(renk, .28)});color:#fff">{rozet_html}'
+            f'<p style="margin:6px 0 8px;font-size:24px;font-weight:800;color:#fff">{_e(h["baslik"])}</p>'
+            f'<p style="margin:0 0 18px;color:#fff">{_e(metin)}</p>'
+            f'<a href="{_e(h["adres"])}" style="display:inline-block;padding:12px 24px;border-radius:12px;background:{vurgu};'
+            f'color:#fff;text-decoration:none"><b>{_e(h["dugme"])} &#8594;</b></a></div>')
 
 
 # ---------------------------------------------------------------- içerik
@@ -1206,17 +1213,18 @@ def yaz(urun, details_html="", mevcut_kw="", bicim="", varyant=0, prof=None, met
     # HTML'i ağır yazıda (sosyal medya, kart) yoğunluk %2'ye çıkamazsa önce ek bölüm, sonra teknik liste kısalır
     # son çare: sosyal medya kartı (yalnızca HTML ağırlığı getirir) olmadan; Ideasoft'un yoğunluk kuralı her zaman önce gelir
     hizmet = hizmet if hizmet and hizmet.get("adres") else None
-    secenekler = [(so, e, s_) for so in ((True, False) if sosyal or hizmet else (False,)) for e in (2, 1, 0)
+    kutular = list(dict.fromkeys([(bool(hizmet), bool(sosyal)), (bool(hizmet), False), (False, bool(sosyal)), (False, False)]))
+    secenekler = [(kt, e, s_) for kt in kutular for e in (2, 1, 0)
                   for s_ in sorted({len(tum_spec), 7, 5, 3}, reverse=True) if s_ <= len(tum_spec)]
-    for sosyal_var, ek_sayi, sinir in secenekler:
+    for (hizmet_var, sosyal_var), ek_sayi, sinir in secenekler:
         b2 = dict(b, spec=tum_spec[:sinir])
         iskelet = _bloklar(bicim, urun, b2, prof, kategori, _rng(pid, bicim, varyant))
         ham = _doldur(_zenginlestir(iskelet, bicim, urun, b2, prof, _rng(pid, bicim, varyant, "zengin"),
                                     (baglantilar, vurgu), dict(kart, maddeler=_kart_maddeleri(b2)), ek_sayi), kw, b["label"])
-        if sosyal_var and hizmet:
-            ham.append(("hizmet", (hizmet, prof["magaza"], vurgu)))
-        if sosyal_var and sosyal:
-            ham.append(("sosyal", (prof["magaza"], sosyal, vurgu)))
+        if hizmet_var:
+            ham.append(("hizmet", (hizmet, prof["magaza"], vurgu, kw)))
+        if sosyal_var:
+            ham.append(("sosyal", (prof["magaza"], sosyal, vurgu, kw)))
         n_yer = _yer_sayisi(ham)
         for m_ in range(0, len(ek) + 1):
             for n in range(0, len(dolgu) + 1):
@@ -1237,7 +1245,7 @@ def yaz(urun, details_html="", mevcut_kw="", bicim="", varyant=0, prof=None, met
                 for j in sorted({max(0, min(n_yer, tahmin + d)) for d in (-3, -2, -1, 0, 1, 2, 3)} | {0, n_yer}):
                     h, dens, pay, ort = olc(j)
                     # önce güvenli aralık, sonra uzun teknik liste, hedefe yakınlık, az ek cümle (doğal metin)
-                    anahtar = (min(pay, 0.25), sosyal_var, ek_sayi, sinir, -round(abs(ort - hedef), 1), -m_, -n, -j)
+                    anahtar = (min(pay, 0.25), hizmet_var + sosyal_var, hizmet_var, ek_sayi, sinir, -round(abs(ort - hedef), 1), -m_, -n, -j)
                     if en_iyi is None or anahtar > en_iyi[0]:
                         en_iyi = (anahtar, h, dens)
                 if en_iyi[0][0] >= 0.25:
@@ -1383,14 +1391,18 @@ GORSEL_TEMALAR = {"lacivert_bant": "Lacivert · bantlı", "beyaz_bant": "Beyaz �
 GORSEL_VARSAYILAN = {"tema": "lacivert_bant", "renk": "#e30613", "renk2": "#0c2c57", "foto": True, "yazi": "sans",
                      "magaza": True, "rozet": True, "kod": True, "desen": True, "ust_metin": "", "logo": "",
                      "kat_renk": True}
-# ürünün kategorisine göre görsel rengi: üstteki grup önce gelir (aksesuar, profesyonel kategorinin altında olsa da beyaz).
-# zemin açıksa (beyaz) açık tema kullanılır, yazılar koyu olur. kelimeler kategori yolunda (Üst › Alt) aranır.
+# ürünün kategorisine göre kapak: her grubun kendi tasarımı var (panelde blKapakMavi / Yesil / Beyaz). Üstteki grup önce gelir
+# (aksesuar, profesyonel kategorinin altında olsa da beyaz; hafif hizmetin ölçüm aletleri yeşil, profesyonel ölçme mavi).
+# kelimeler kategori yolunda (Üst › Alt) aranır.
 RENK_GRUPLARI = [
-    {"id": "beyaz", "ad": "Beyaz", "zemin": "#ffffff", "vurgu": "#e30613", "kelimeler": "aksesuar"},
-    {"id": "kirmizi", "ad": "Kırmızı", "zemin": "#c8102e", "vurgu": "#0c2c57", "kelimeler": "ölçme, ölçüm"},
-    {"id": "yesil", "ad": "Yeşil", "zemin": "#00783f", "vurgu": "#0c2c57", "kelimeler": "bahçe, hafif hizmet"},
-    {"id": "mavi", "ad": "Mavi", "zemin": "#0b4a8b", "vurgu": "#e30613", "kelimeler": "profesyonel, professional, dremel"},
+    {"id": "beyaz", "ad": "Beyaz · aksesuar", "zemin": "#ffffff", "vurgu": "#e30613", "kelimeler": "aksesuar"},
+    {"id": "yesil", "ad": "Yeşil · bahçe", "zemin": "#00843d", "vurgu": "#b5e05a", "kelimeler": "bahçe, hafif hizmet"},
+    {"id": "mavi", "ad": "Mavi · profesyonel", "zemin": "#0a4f9e", "vurgu": "#e30613",
+     "kelimeler": "profesyonel, professional, dremel, ölçme, ölçüm"},
 ]
+# ilk sürümün varsayılanları (kaydedilmiş ayarlarda duruyor): bunlar yeni varsayılana çevrilir
+_GRUP_ESKI = {("yesil", "zemin"): "#00783f", ("yesil", "vurgu"): "#0c2c57", ("mavi", "zemin"): "#0b4a8b",
+              ("mavi", "kelimeler"): "profesyonel, professional, dremel"}
 
 
 def gorsel_ayar(d):
@@ -1416,9 +1428,9 @@ def gorsel_ayar(d):
     for v in RENK_GRUPLARI:
         g, y = dict(v), gelen.get(v["id"]) or {}
         for k in ("zemin", "vurgu"):
-            if re.fullmatch(r"#[0-9a-fA-F]{6}", str(y.get(k) or "")):
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", str(y.get(k) or "")) and y[k].lower() != _GRUP_ESKI.get((v["id"], k)):
                 g[k] = y[k].lower()
-        if "kelimeler" in y:
+        if "kelimeler" in y and str(y["kelimeler"]).strip() != _GRUP_ESKI.get((v["id"], "kelimeler")):
             g["kelimeler"] = ", ".join(x for x in (re.sub(r"\s+", " ", k).strip() for k in str(y["kelimeler"] or "")
                                                    .split(",")) if x)[:200]
         out["gruplar"].append(g)

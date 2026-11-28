@@ -223,13 +223,16 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
   atılır; kısa kalırsa marka eklenir) ve sonunda ürün kodu (stok kodu) yer alır (`plan.title`); hedef kelime başlıkta mutlaka
   geçer. Görseldeki başlık (`gorsel_baslik`) aynı başlığın kodsuz hâlidir.
 - Yazının en altında sosyal medya kartı (`blog.sosyal`: instagram, youtube, tiktok, facebook; `BL.sosyal_ayar` yalnızca o ağın https adresini kabul eder):
-  sitenin kartları gibi beyaz kutu, ağların logoları `cdn.simpleicons.org` beyaz SVG, renkli zemin ayrı `span`da (resme iç boşluk verilmez:
-  sitelerdeki `box-sizing` kuralı simgeyi küçültür). Emoji yok: Ideasoft blog içeriği 4 baytlık karakterleri "????" kaydediyor.
+  açık gri kart, her ağ kendi renginde ayrı düğme (beyaz logo + ad; alt yazıda hedef kelime bir kez), ağların beyaz logoları (`cdn.simpleicons.org/<ağ>/ffffff`, resme iç boşluk / stil verilmez: sitelerdeki
+  `box-sizing` kuralı simgeyi küçültür). Emoji yok: Ideasoft blog içeriği 4 baytlık karakterleri "????" kaydediyor.
+  Kutuların HTML'i kısa tutulur: ilk sürümde iki kutu ~450 "kelime" (stiller, adresler) ekliyor, yoğunluk tutmayınca yazar ikisini
+  de atıyordu. Yazar sırayla ikisini, yalnızca hizmeti, yalnızca sosyali, hiçbirini dener (`test_uzun_urunde_kutular_yaziya_girer`).
 - Sosyal kartın üstünde hizmetler kutusu (`blog.hizmet`, `BL.hizmet_ayar`): adres (https ya da /yol), koşul kelimesi (varsayılan "bosch";
   ürün adında ya da kategori yolunda geçmeli, `blog_hizmet`), rozet ({magaza}), başlık, metin, düğme. Adres yoksa kutu yok. İzi `sosyal_iz`e eklenir.
-- Görsel rengi kategoriye göre (`gorsel.kat_renk`, `gorsel.gruplar`, `BL.RENK_GRUPLARI`: beyaz aksesuar, kırmızı ölçme, yeşil bahçe / hafif hizmet,
-  mavi profesyonel / dremel; üstteki önce). Sunucu ürünün grubunu `renk_grup` olarak verir (`blog_renk_grubu`), panel `blGrup` ile
-  zemini değiştirir; beyaz grupta açık tema. Mağaza logosu `/api/blog/logo` (mağaza klasöründe `blog_logo.*`, ayarda özeti `gorsel.logo`);
+- Kategoriye özel kapaklar (`gorsel.kat_renk`, `gorsel.gruplar`, `BL.RENK_GRUPLARI`: beyaz aksesuar, yeşil bahçe / hafif hizmet,
+  mavi profesyonel / dremel / ölçme; kırmızı yok, üstteki önce; `_GRUP_ESKI` ilk sürümün kaydedilmiş varsayılanlarını çevirir).
+  Sunucu ürünün grubunu `renk_grup` olarak verir (`blog_renk_grubu`); panel o ürünü seçili temayla değil grubun kendi tasarımıyla çizer
+  (`blKapakMavi`, `blKapakYesil`, `blKapakBeyaz`; altta sitenin üst şeridi gibi koyu marka bandı, logo ve ürün kodu orada). Mağaza logosu `/api/blog/logo` (mağaza klasöründe `blog_logo.*`, ayarda özeti `gorsel.logo`);
   `blLogoCiz` saydam kenarları kırpar, zeminle karışırsa (kontrast) en uygun renkte plakaya koyar.
 - Kartlarda "Yayından kaldır" ve "Sil" düğmeleri (yazıyı açmadan).
   Mağaza adı girilmemişse adresten alınır (`blog_profil`).
