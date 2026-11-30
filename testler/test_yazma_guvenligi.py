@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -327,6 +328,187 @@ class Oturum(unittest.TestCase):
 
     def test_magaza_adresi_temizlenir(self):
         self.assertEqual(app.store_host("https://A-Magaza.com/panel/"), "a-magaza.com")
+
+
+# ---------------------------------------------------------------- Excel'den ürün ekleme
+
+ORNEK = {"id": 7, "name": "Bosch GBH 240", "sku": "ORNEK-1", "price1": 133.0, "stockAmount": 5, "status": 1,
+         "currency": {"id": 2, "abbr": "EUR"}, "tax": 20, "taxIncluded": 1, "brand": {"id": 24, "name": "Bosch"},
+         "warranty": 24, "moneyOrderDiscount": 2.0, "stockTypeLabel": "Piece", "discountType": 0, "fullName": "Bosch GBH 240",
+         "categories": [{"id": 11}], "detail": {"id": 70}, "targetKeyword": "", "shortDetails": "846721990000"}
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 3000
+
+
+class SahteMagaza:
+    """Ürün ekleme için bellekte Ideasoft: products (stok koduyla arama, ekleme, okuma, yazma), product_details,
+    product_images, categories. fiyat_boz: Ideasoft yeni ürünü farklı fiyatla kaydeder."""
+
+    def __init__(self):
+        self.urunler = {7: copy.deepcopy(ORNEK)}
+        self.detaylar, self.gorseller, self.istekler = {}, [], []
+        self.sira, self.fiyat_boz = 100, False
+
+    def call(self, method, path, params=None, body=None, tries=6):
+        self.istekler.append((method, path))
+        parts, params = path.strip("/").split("/"), params or {}
+        if method == "GET" and parts == ["products"]:
+            sku = params.get("q[sku]") or params.get("sku")
+            return [copy.deepcopy(p) for p in self.urunler.values() if sku and p.get("sku") == sku]
+        if method == "GET" and parts[0] == "products" and len(parts) == 2:
+            return copy.deepcopy(self.urunler[int(parts[1])])
+        if method == "POST" and parts == ["products"]:
+            self.sira += 1
+            p = dict(copy.deepcopy(body), id=self.sira)
+            if self.fiyat_boz:
+                p["price1"] = 0
+            self.urunler[self.sira] = p
+            return copy.deepcopy(p)
+        if method == "PUT" and parts[0] == "products":
+            for k in app.READONLY:
+                assert k not in body, f"salt okunur alan gönderildi: {k}"
+            self.urunler[int(parts[1])].update(copy.deepcopy(body))
+            return copy.deepcopy(self.urunler[int(parts[1])])
+        if method == "GET" and parts == ["product_details"]:
+            return [copy.deepcopy(d) for d in self.detaylar.values() if d["product"]["id"] == params.get("product")]
+        if method == "POST" and parts == ["product_details"]:
+            did = 500 + len(self.detaylar)
+            self.detaylar[did] = dict(copy.deepcopy(body), id=did)
+            return copy.deepcopy(self.detaylar[did])
+        if method == "POST" and parts == ["product_images"]:
+            assert body["attachment"].startswith("data:image/png;base64,")
+            self.gorseller.append(body)
+            self.urunler[body["product"]["id"]].setdefault("images", []).append({"id": len(self.gorseller)})
+            return {"id": len(self.gorseller)}
+        if method == "GET" and parts[0] == "categories" and len(parts) == 2:
+            return {"id": 50, "name": "Expert Serisi"} if parts[1] == "50" else {}
+        raise app.ApiError(404, f"sahte api: {method} {path}")
+
+    def yazmalar(self):
+        return [i for i in self.istekler if i[0] != "GET"]
+
+
+class UrunEkleme(unittest.TestCase):
+    def setUp(self):
+        from testler.test_urun_ekle import URETICI, ornek_excel
+        self.tmp = tempfile.mkdtemp(prefix="seovisi-urunekle-")
+        self._stores, app.STORES = app.STORES, self.tmp
+        self.t = app.Tenant("deneme-com")
+        app._cur.t = self.t
+        app.CFG.update(store="deneme.com", kw_loc={"res": "product", "path": "targetKeyword"}, lookup_mode="qsku")
+        self.api = SahteMagaza()
+        self.t.api.call = self.api.call
+        self.sayfalar = {"https://uretici.example/p/06019R2100": URETICI.encode(),
+                         "https://uretici.example/p/06019R2101": URETICI.replace("4053423619324", "4053423619331").encode()}
+        self._getir, app.UE_GETIR = app.UE_GETIR, self.getir
+        self.excel = ornek_excel()
+
+    def tearDown(self):
+        app.UE_GETIR = self._getir
+        app._cur.t = None
+        app.STORES = self._stores
+        self.t.dbi.c.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def getir(self, url, sinir):
+        if url in self.sayfalar:
+            return self.sayfalar[url]
+        if url.endswith(".png"):
+            return PNG
+        raise app.urllib.error.URLError("yok")
+
+    def hazirla(self):
+        app.ue_yukle(self.excel)
+        app.ue_ayar_yaz({"ornek_sku": "ORNEK-1", "kategori": 50, "onek": "Bosch Expert"})
+        ornek, hata = app._ue_ornek()
+        self.assertIsNone(hata)
+        kardes = Counter(json.loads(r["veri"])["model"] for r in app.DBI.q("SELECT veri FROM yeniurun"))
+        for r in app.DBI.q("SELECT * FROM yeniurun ORDER BY sira"):
+            app.ue_hazirla_bir(r, ornek, kardes)
+        return {r["sku"]: r for r in app.DBI.q("SELECT * FROM yeniurun")}
+
+    def plan(self, sku):
+        return json.loads(app.DBI.q("SELECT plan FROM yeniurun WHERE sku=?", (sku,), one=True)["plan"])
+
+    def test_hazirlama_magazaya_yazmaz(self):
+        rows = self.hazirla()
+        self.assertEqual(self.api.yazmalar(), [])
+        self.assertEqual({k: r["durum"] for k, r in rows.items()}, {"06019R2100": "hazir", "06019R2101": "hazir", "1600A036ZB": "hazir"})
+        p = self.plan("06019R2100")
+        self.assertEqual(p["ad"], "Bosch Expert EXSR18V-90 Akülü Delme Vidalama Makinesi Solo 06019R2100")
+        self.assertEqual(p["puan"], 100)
+        self.assertEqual(p["fiyat"], 312.0)                       # 260 € + %20 KDV (örnek ürün KDV dahil)
+        self.assertIn("Akü gerilimi", p["html"])
+        self.assertNotIn("Günlük kullanım", p["html"])            # uydurma kullanım alanı yazılmaz
+        self.assertEqual(app.ue_ayar_yaz({"kdv_ekle": False})["kdv_ekle"], False)
+        self.assertEqual(app.DBI.q("SELECT durum FROM yeniurun WHERE sku='06019R2100'", one=True)["durum"], "bekliyor")
+
+    def test_barkod_uretici_sayfasiyla_tutmazsa_eklenmez(self):
+        self.sayfalar["https://uretici.example/p/06019R2101"] = self.sayfalar["https://uretici.example/p/06019R2100"]
+        rows = self.hazirla()
+        self.assertEqual(rows["06019R2101"]["durum"], "sorunlu")
+        self.assertIn("Barkod", rows["06019R2101"]["mesaj"])
+        self.assertEqual(app.ue_ekle_bir("06019R2101")[0], "hata")
+        self.assertEqual(self.api.yazmalar(), [])
+
+    def test_ekleme_urunu_aciklamayi_ve_gorselleri_yazar(self):
+        self.hazirla()
+        durum, msg = app.ue_ekle_bir("06019R2100")
+        self.assertEqual(durum, "eklendi", msg)
+        pid = app.DBI.q("SELECT pid FROM yeniurun WHERE sku='06019R2100'", one=True)["pid"]
+        u, p = self.api.urunler[pid], self.plan("06019R2100")
+        self.assertEqual((u["sku"], u["barcode"], u["price1"], u["stockAmount"], u["status"]), ("06019R2100", "4053423619324", 312.0, 0, 1))
+        self.assertEqual(u["categories"], [{"id": 50}])
+        self.assertEqual((u["currency"], u["brand"], u["tax"], u["taxIncluded"]), (ORNEK["currency"], ORNEK["brand"], 20, 1))
+        self.assertEqual(u["targetKeyword"], p["kelime"])
+        self.assertNotIn("shortDetails", u)                       # GTİP örnekten kopyalanmaz
+        self.assertEqual(next(iter(self.api.detaylar.values()))["details"], p["html"])
+        self.assertEqual(len(self.api.gorseller), 3)
+        self.assertEqual([g["sortOrder"] for g in self.api.gorseller], [1, 2, 3])
+        self.assertEqual(self.api.urunler[7], ORNEK)              # örnek ürüne dokunulmaz
+        self.assertEqual(app.DBI.q("SELECT tur FROM olay", one=True)["tur"], "urun_ekle")
+
+    def test_magazada_varsa_eklenmez(self):
+        self.hazirla()
+        self.api.urunler[90] = {"id": 90, "sku": "06019R2101", "name": "Elle eklenmiş"}   # hazırlıktan sonra eklendi
+        durum, _ = app.ue_ekle_bir("06019R2101")
+        self.assertEqual(durum, "var")
+        self.assertEqual(self.api.yazmalar(), [])
+
+    def test_kaydedilen_fiyat_farkliysa_pasife_alinir_ve_toplu_is_durur(self):
+        self.hazirla()
+        self.api.fiyat_boz = True
+        app.UEKLE.running = True
+        app.UEKLE._run("ekle", ["06019R2100", "06019R2101"], None)
+        rows = {r["sku"]: r for r in app.DBI.q("SELECT * FROM yeniurun")}
+        self.assertEqual(rows["06019R2100"]["durum"], "hata")
+        self.assertIn("price1", rows["06019R2100"]["mesaj"])
+        self.assertEqual(self.api.urunler[rows["06019R2100"]["pid"]]["status"], 0)
+        self.assertEqual(rows["06019R2101"]["durum"], "hazir")    # ikinci ürüne geçilmedi
+        self.assertEqual(self.api.gorseller, [])
+
+    def test_pasife_alma_geri_almadir(self):
+        self.hazirla()
+        app.ue_ekle_bir("06019R2100")
+        pid = app.DBI.q("SELECT pid FROM yeniurun WHERE sku='06019R2100'", one=True)["pid"]
+        once = {k: self.api.urunler[pid][k] for k in ("name", "sku", "price1", "barcode")}
+        self.assertEqual(app.ue_pasif("06019R2100")[0], "pasif")
+        self.assertEqual(self.api.urunler[pid]["status"], 0)
+        self.assertEqual({k: self.api.urunler[pid][k] for k in once}, once)
+        self.assertEqual(app.ue_pasif("1600A036ZB")[0], "hata")   # seovisi'nin eklemediği ürün
+        self.assertNotIn("/api/urun_ekle/pasif", app.WRITE_ROUTES)
+        self.assertEqual(app.WRITE_ROUTES["/api/urun_ekle/ekle"], "urun_ekle")
+
+    def test_yeniden_yukleme_eklenenleri_korur(self):
+        self.hazirla()
+        app.ue_ekle_bir("06019R2100")
+        app.ue_yukle(self.excel)
+        rows = {r["sku"]: r["durum"] for r in app.DBI.q("SELECT sku, durum FROM yeniurun")}
+        self.assertEqual(rows, {"06019R2100": "eklendi", "06019R2101": "bekliyor", "1600A036ZB": "bekliyor"})
+
+    def test_ic_aga_istek_gonderilmez(self):
+        for url in ("http://uretici.example/a", "https://127.0.0.1/a", "https://localhost/a", "file:///etc/passwd"):
+            with self.assertRaises(ValueError):
+                self._getir(url, 1000)
 
 
 if __name__ == "__main__":

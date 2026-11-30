@@ -228,10 +228,12 @@ def _put(template, **vals):
 
 
 def build_machine_seo(product, details_html="", current_kw="", sku="", barcode="", method="", target=2.5,
-                      variant=0, min_words=60, prof=None, sablon=None, ek_not=None, ek_not_bilinen=()):
+                      variant=0, min_words=60, prof=None, sablon=None, ek_not=None, ek_not_bilinen=(),
+                      kullanim_varsayilan=True):
     """sablon: mağazanın açıklama şablonu (sablon.py); yoksa varsayılan sade şablon.
     ek_not: işlev(hedef kelime) -> açıklamanın sonuna eklenecek not (eknot.py); yoğunluk notla birlikte tutturulur.
-    Mevcut açıklamadaki eski not (ek_not_bilinen) içerik olarak okunmaz."""
+    Mevcut açıklamadaki eski not (ek_not_bilinen) içerik olarak okunmaz.
+    kullanim_varsayilan=False: kaynakta kullanım alanı yoksa genel kullanım maddeleri yazılmaz (bölüm çıkmaz)."""
     t = TPL.yukle(sablon)
     details_html = EN.cikar(details_html, ek_not_bilinen)[0]
     name = re.sub(r"\s+", " ", (product.get("name") or "").strip())
@@ -245,7 +247,7 @@ def build_machine_seo(product, details_html="", current_kw="", sku="", barcode="
                   if ST.tr_lower(s.split(":")[0]) not in have]
     specs = ex_spec + [(s, []) for s in extra_spec]
     pkg = ex_pkg
-    uses = ex_use or uses_default
+    uses = ex_use or (uses_default if kullanim_varsayilan else [])
     feats = ex_feat
     specs = [x for x in specs if ST.count_kw(x[0] + " " + " ".join(x[1]), kw) == 0]
     pkg = [x for x in pkg if ST.count_kw(x, kw) == 0]

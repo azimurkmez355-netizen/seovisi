@@ -194,6 +194,8 @@ Programın geri kalanı yalnızca kapıyla konuşur. Ideasoft'un cevabı ne olur
   atlandı; SEO yoğunluğunu bozacak üründe eklenmez, açıklama notla birlikte yeniden hazırlanabilir; yeni ürünler onayla
   - [ ] (S) Gerçek bağlantı adresi ve metin (Bosch ürün kaydı sayfası); ilk deneme 2-3 üründe
   - [ ] (?) Ideasoft'un düzenleyicisi notun işaretini (id) ve nofollow'u koruyor mu: test mağazasında
+- [x] (K) Excel'den ürün ekleme ("Ürün ekle" sayfası; önizleme, onaylı ekleme, pasife alarak geri alma; 2026-11-30)
+  - [ ] (S) Gerçek mağazada ilk ürünle doğrulama: yeni ürün kaydı ve `product_images` alanları
 - [ ] (K) Özellik doldurma
 - [x] (K) Kırık bağlantı taraması (ana sayfa + site haritası; sayfa, görsel ve dış bağlantılar; robots.txt'ye uyar)
   - [x] (K) Haftalık otomatik tarama (ücretli paketlerde; SEO, kategori, kırık bağlantı)

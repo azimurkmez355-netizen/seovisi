@@ -18,7 +18,7 @@ METRIKLER = [  # anahtar, ad, artması iyi mi
 ]
 OLAYLAR = {"seo": "SEO açıklaması gönderildi", "kategori": "Ürünün kategorisi düzeltildi", "kategori_ac": "Yeni kategori açıldı",
            "gecis": "Açıklama yeni şablona geçirildi", "ek_not": "Ürüne ek not eklendi", "blog": "Blog yazısı gönderildi",
-           "geri": "Değişiklik geri alındı"}
+           "urun_ekle": "Yeni ürün eklendi", "geri": "Değişiklik geri alındı"}
 AY_ADLARI = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
 
 

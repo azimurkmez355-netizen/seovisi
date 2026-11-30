@@ -672,6 +672,22 @@ body.bl-on main{max-width:1560px}
 @media (max-width:1000px){.blo-grid{grid-template-columns:1fr}.blo-vakitler{grid-template-columns:1fr 1fr}.blo-saat-liste{grid-template-columns:repeat(3,minmax(0,1fr))}.blo-sayilar{grid-template-columns:1fr 1fr}.bl-olc{grid-template-columns:1fr}}
 @media (max-width:1180px){.bl-main,.bl-at{grid-template-columns:1fr}.bl-letter{position:static;max-height:none}}
 @media (max-width:760px){.bl-head{grid-template-columns:1fr;padding-left:56px}.bl-stamp,.bl-postmark{display:none}.bl-marks{grid-template-columns:1fr 1fr}.bl-set,.bl-rules,.bl-opts{grid-template-columns:1fr}.bl-letter{padding:26px 18px 24px 52px}}
+/* ürün ekle (Excel'den) */
+.ue-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;margin-bottom:18px}
+.ue-file{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ue-st{display:inline-block;font-size:12px;font-weight:600;border-radius:99px;padding:2px 9px;white-space:nowrap;background:var(--surface2);color:var(--ink2);border:1px solid var(--line)}
+.ue-st.hazir{background:var(--brand-soft);color:var(--brand2);border-color:#cfd5fb}
+.ue-st.eklendi{background:var(--ok-soft);color:#14683c;border-color:#bfe5cf}
+.ue-st.sorunlu,.ue-st.hata{background:var(--bad-soft);color:#8f2716;border-color:#f4c7bd}
+.ue-st.var,.ue-st.pasif{background:var(--warn-soft);color:#6d4d00;border-color:#f1dca0}
+#ue-rows tr.ue-acik td{background:#f6f8ff}
+#ue-rows tr.ue-det td{background:var(--surface2);cursor:default}
+.ue-imgs{display:flex;gap:8px;overflow-x:auto;padding:4px 0 10px}
+.ue-imgs img{width:112px;height:112px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:var(--r-s);flex:none}
+.ue-kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 12px;font-size:13.5px;margin:4px 0 10px}
+.ue-kv b{color:var(--ink3);font-weight:600}
+.ue-uyari{color:#6d4d00;font-size:13px;margin:4px 0}
+@media (max-width:900px){.ue-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style>
 </head>
@@ -688,6 +704,7 @@ body.bl-on main{max-width:1560px}
     <a data-v="uyari"><svg viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></svg>Uyarılar<b class="badge" id="nb-uyari"></b></a>
     <a data-v="eknot"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Ek not<b class="badge" id="nb-eknot"></b></a>
     <a data-v="blog"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/><path d="M15 19l2.5-5.5L21 15"/></svg>Blog Düzenle<b class="badge" id="nb-blog"></b></a>
+    <a data-v="urunekle"><svg viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Ürün ekle<b class="badge" id="nb-urunekle"></b></a>
     <a data-v="otopilot"><svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>Otopilot<b class="badge" id="nb-otopilot"></b></a>
     <a data-v="rapor"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Rapor</a>
     <div class="grow"></div>
@@ -931,6 +948,45 @@ body.bl-on main{max-width:1560px}
     <tbody id="ek-rows"></tbody>
   </table></div>
   <div class="pager"><span id="ek-pinfo"></span><button class="btn ghost sm" id="ek-prev">Önceki</button><button class="btn ghost sm" id="ek-next">Sonraki</button></div>
+</section>
+
+<!-- ============================ ÜRÜN EKLE (Excel'den) -->
+<section class="view" id="v-urunekle">
+  <header class="ph">
+    <div><h1>Ürün ekle</h1><p class="lede">Excel'deki yeni ürünleri mağazaya ekler. Önce hepsi <b>hazırlanır</b>: üreticinin ürün sayfasından teknik bilgi, kutu içeriği ve görseller okunur; ad, hedef kelime ve açıklama kurulur. Bu adımda mağazaya hiçbir şey yazılmaz; her ürünü kontrol edip siz eklersiniz.</p></div>
+    <div class="ph-act"><button class="btn ghost" id="ue-dur" hidden>Durdur</button></div>
+  </header>
+  <div class="hint" id="ue-hint" hidden></div>
+  <div class="meta" id="ue-meta"></div>
+  <div class="ue-grid">
+    <div class="step">
+      <h3>1. Excel dosyası</h3>
+      <p>"Urunler" sayfasında stok kodu, ürün adı, barkod, fiyat, kutu içeriği ve üreticinin ürün sayfası; isteğe bağlı "Resimler" sayfasında görsel adresleri. Eklenmiş ürünler yeniden yüklemede korunur.</p>
+      <div class="ue-file"><input type="file" id="ue-dosya" accept=".xlsx"><button class="btn" id="ue-yukle">Excel'i yükle</button></div>
+      <div class="ue-uyari" id="ue-yhata"></div>
+    </div>
+    <div class="step">
+      <h3>2. Ayarlar</h3>
+      <div class="grid2">
+        <div class="field"><label for="ue-ornek">Örnek ürünün stok kodu</label><input id="ue-ornek" placeholder="Örn. 0611272100"><small class="muted">Para birimi, KDV, marka, garanti ve havale indirimi bu üründen alınır.</small></div>
+        <div class="field"><label for="ue-onek">Ürün adının başı</label><input id="ue-onek" placeholder="Örn. Bosch Expert"></div>
+      </div>
+      <div class="field"><label for="ue-kat">Eklenecek kategori</label>
+        <div style="display:flex;gap:8px"><select id="ue-kat" style="flex:1"></select><button class="btn ghost sm" id="ue-kyenile" type="button">Listeyi yenile</button></div></div>
+      <div class="grid2">
+        <div class="field"><label for="ue-resim">Ürün başına en çok görsel</label><input id="ue-resim" type="number" min="0" max="12"></div>
+        <div class="field"><label for="ue-stok">Stok adedi</label><input id="ue-stok" type="number" min="0"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="ue-kdv"><span>Excel'deki fiyata KDV ekle (örnek ürün KDV dahil girildiyse, onun KDV oranıyla)</span></label>
+      <div class="acts" style="align-items:center;margin-top:8px"><button class="btn" id="ue-kaydet">Ayarları kaydet</button><span class="muted" id="ue-kayit"></span></div>
+    </div>
+  </div>
+  <h2>3. Ürünler</h2>
+  <div class="tools"><button class="btn" id="ue-hazirla">Hepsini hazırla</button><span class="ek-acts" id="ue-acts"></span></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th style="width:30px"><input type="checkbox" id="ue-hepsi" aria-label="Hazır ürünlerin hepsini seç"></th><th>Ürün</th><th>Fiyat</th><th>SEO</th><th>Durum</th></tr></thead>
+    <tbody id="ue-rows"></tbody>
+  </table></div>
 </section>
 
 <!-- ============================ BLOG DÜZENLE (yazı masası) -->
@@ -1357,6 +1413,7 @@ function show(v){
   if(v==='kategori'){ cTick(); cRows(); }
   if(v==='otopilot') aTick();
   if(v==='eknot') ekTick(true);
+  if(v==='urunekle') ueTick(true);
   document.body.classList.toggle('bl-on', v==='blog');
   if(v==='blog') blTick(true);
   if(v==='uyari'){ uSeg(); uRows(); }
@@ -2675,6 +2732,121 @@ let ekqh; $('#ek-q').oninput = () => { clearTimeout(ekqh); ekqh = setTimeout(() 
 $('#ek-prev').onclick = () => { if(ekSayfa > 0){ ekSayfa--; ekTick(); } };
 $('#ek-next').onclick = () => { ekSayfa++; ekTick(); };
 setInterval(() => { if(document.querySelector('#v-eknot.on')) ekTick(); }, 3000);
+
+
+/* ---------------- ürün ekle (Excel'den) */
+let UEK = null, ueSecili = new Set(), ueAcik = '', ueFormDolu = false;
+const UE_DURUM = {bekliyor: 'Hazırlanmadı', hazir: 'Hazır', var: 'Mağazada var', sorunlu: 'Sorunlu', eklendi: 'Eklendi', hata: 'Hata', pasif: 'Pasife alındı'};
+const ueTL = n => (n || 0).toLocaleString('tr-TR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+async function ueTick(ilk){
+  const r = await api('/api/urun_ekle');
+  if(!r.ayar) return;
+  UEK = r;
+  if(ilk || !ueFormDolu) ueForm();
+  const s = r.sayi || {}, a = r.ayar;
+  $('#ue-dur').hidden = !r.running;
+  $('#nb-urunekle').textContent = s.hazir || '';
+  const ipucu = !r.satirlar.length ? 'Excel dosyasını yükleyerek başlayın.'
+    : !a.ornek_sku || !a.kategori ? 'Hazırlamadan önce örnek ürünü ve eklenecek kategoriyi seçip ayarları kaydedin.' : '';
+  $('#ue-hint').textContent = ipucu; $('#ue-hint').hidden = !ipucu;
+  $('#ue-meta').innerHTML = Object.entries(UE_DURUM).filter(([k]) => s[k]).map(([k, t]) => `<span>${t}: <b>${nf(s[k])}</b></span>`).join('')
+    + (r.running ? `<span><b>${r.kind === 'hazirla' ? 'Hazırlanıyor' : 'Ekleniyor'} ${nf(r.done)} / ${nf(r.todo)}</b></span>` : r.son ? `<span>Son: <b>${esc(r.son)}</b></span>` : '');
+  const hazir = r.satirlar.filter(x => x.durum === 'hazir').map(x => x.sku);
+  [...ueSecili].forEach(k => { if(!hazir.includes(k)) ueSecili.delete(k); });
+  $('#ue-hazirla').disabled = r.running || !r.satirlar.length;
+  $('#ue-hazirla').textContent = s.hazir || s.var || s.sorunlu ? 'Yeniden hazırla' : 'Hepsini hazırla';
+  const n = ueSecili.size;
+  $('#ue-acts').innerHTML = `<button class="btn go sm" id="ue-b-sec" ${!n || r.running ? 'disabled' : ''}>Seçilenleri ekle${n ? ' (' + nf(n) + ')' : ''}</button>`
+    + `<button class="btn ghost sm" id="ue-b-hepsi" ${!hazir.length || r.running ? 'disabled' : ''}>Hazırların hepsini ekle (${nf(hazir.length)})</button>`;
+  $('#ue-b-sec').onclick = () => ueEkle([...ueSecili]);
+  $('#ue-b-hepsi').onclick = () => ueEkle(hazir);
+  $('#ue-hepsi').checked = hazir.length > 0 && hazir.every(k => ueSecili.has(k));
+  $('#ue-rows').innerHTML = r.satirlar.length ? r.satirlar.map(x => {
+    const p = x.plan, ad = p ? p.ad : x.excel_ad;
+    const fiyat = p ? `${ueTL(p.fiyat)} ${esc(p.para)}<br><small class="muted">${esc(p.fiyat_not)}</small>`
+      : x.excel_fiyat ? `<small class="muted">Excel ${esc(x.excel_fiyat)}</small>` : '';
+    const seo = p ? `<b style="color:${p.puan === 100 ? 'var(--ok)' : 'var(--bad)'}">%${p.puan}</b><br><small class="muted">yoğunluk %${p.yogunluk}</small>` : '';
+    const link = x.pid && r.panel ? ` · <a href="${esc(r.panel + x.pid)}" target="_blank" rel="noopener">Panelde aç</a>` : '';
+    return `<tr data-sku="${esc(x.sku)}" class="${ueAcik === x.sku ? 'ue-acik' : ''}">
+      <td>${x.durum === 'hazir' ? `<input type="checkbox" data-sec="${esc(x.sku)}" ${ueSecili.has(x.sku) ? 'checked' : ''} aria-label="Seç">` : ''}</td>
+      <td><b>${esc(ad)}</b><br><small class="muted">${esc(x.sku)}${x.barkod ? ' · ' + esc(x.barkod) : ''}${x.pid ? ' · ürün no ' + x.pid : ''}</small></td>
+      <td style="white-space:nowrap">${fiyat}</td><td>${seo}</td>
+      <td><span class="ue-st ${esc(x.durum)}">${UE_DURUM[x.durum] || esc(x.durum)}</span><br><small class="muted">${esc(x.mesaj || '')}</small>${link}</td></tr>`
+      + (ueAcik === x.sku ? `<tr class="ue-det"><td></td><td colspan="4" id="ue-det">Yükleniyor…</td></tr>` : '');
+  }).join('') : '<tr><td colspan="5" class="muted">Henüz Excel yüklenmedi.</td></tr>';
+  $('#ue-rows').querySelectorAll('[data-sec]').forEach(c => { c.onclick = e => e.stopPropagation();
+    c.onchange = () => { c.checked ? ueSecili.add(c.dataset.sec) : ueSecili.delete(c.dataset.sec); ueTick(); }; });
+  $('#ue-rows').querySelectorAll('tr[data-sku]').forEach(tr => tr.onclick = e => {
+    if(e.target.closest('a')) return;
+    ueAcik = ueAcik === tr.dataset.sku ? '' : tr.dataset.sku; ueTick(); });
+  if(ueAcik) ueDetay(ueAcik);
+}
+async function ueDetay(sku){
+  const x = (UEK.satirlar || []).find(y => y.sku === sku);
+  if(!x || !$('#ue-det')) return;
+  const pasif = (x.durum === 'eklendi' || x.durum === 'hata') && x.pid ? `<button class="btn ghost sm" id="ue-pasif">Pasife al (geri al)</button>` : '';
+  if(!x.plan){ $('#ue-det').innerHTML = `<p class="muted">${esc(x.mesaj || 'Önizleme yok; önce hazırlayın.')}</p>${pasif}`; uePasifBagla(sku); return; }
+  const r = await api('/api/urun_ekle/urun?sku=' + encodeURIComponent(sku));
+  const p = r.plan, w = $('#ue-det'); if(!p || !w) return;
+  const k = (t, v) => `<b>${t}</b><span>${v}</span>`;
+  w.innerHTML = `<div class="ue-imgs">${(p.resimler || []).map(u => `<img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">`).join('') || '<span class="muted">Görsel yok.</span>'}</div>
+    <div class="ue-kv">${k('Ürün adı', esc(p.ad))}${k('Hedef kelime', esc(p.kelime))}${k('Sayfa başlığı', esc(p.pageTitle))}${k('Meta açıklama', esc(p.metaDescription))}
+      ${k('Fiyat', `${ueTL(p.fiyat)} ${esc(p.para)} (${esc(p.fiyat_not)})`)}${k('Stok / durum', `${esc(p.stok)} adet · aktif`)}
+      ${k('Kategori', esc(p.kategori_ad || ('no ' + p.kategori)))}${k('Üreticiden okunan', `${p.kaynak.teknik} teknik bilgi, ${p.kaynak.kapsam} kutu içeriği, ${p.kaynak.ozellik} öne çıkan özellik`)}</div>
+    ${(p.uyarilar || []).map(u => `<div class="ue-uyari">⚠ ${esc(u)}</div>`).join('')}
+    ${p.eksikler && p.eksikler.length ? `<div class="ue-uyari">SEO eksikleri: ${esc(p.eksikler.join(', '))}</div>` : ''}
+    <div class="desc">${p.html}</div>${pasif}`;
+  uePasifBagla(sku);
+}
+function uePasifBagla(sku){
+  const b = $('#ue-pasif'); if(!b) return;
+  b.onclick = async () => {
+    if(!await ask('Ürün mağazada pasife alınır ve sitede görünmez; silinmez. Silmek isterseniz Ideasoft panelinden silebilirsiniz.', {title: 'Ürün pasife alınsın mı?', ok: 'Pasife al'})) return;
+    b.disabled = true; const r = await post('/api/urun_ekle/pasif', {sku}); if(r.msg) toast(r.msg); ueTick();
+  };
+}
+async function ueEkle(skus){
+  if(!skus.length) return;
+  const tek = skus.length === 1;
+  if(!await ask(`${tek ? 'Ürün' : nf(skus.length) + ' ürün'} mağazaya eklenecek: aktif, stok ${UEK.ayar.stok}, “${UEK.ayar.kategori_ad || 'seçili kategori'}” kategorisinde. `
+      + 'Her üründen önce stok kodu mağazada yeniden aranır (varsa eklenmez); eklenen ürün geri okunup karşılaştırılır, tutmazsa pasife alınır ve işlem durur. Eklenen her ürünü buradan pasife alabilirsiniz.',
+      {title: tek ? 'Ürün eklensin mi?' : `${nf(skus.length)} ürün eklensin mi?`, ok: 'Mağazaya ekle', go: true})) return;
+  const r = await post('/api/urun_ekle/ekle', {skus}); if(r.msg) toast(r.msg);
+  ueSecili.clear(); ueTick();
+}
+function ueForm(){
+  const a = UEK.ayar, kats = UEK.kategoriler || [];
+  $('#ue-ornek').value = a.ornek_sku || ''; $('#ue-onek').value = a.onek || ''; $('#ue-resim').value = a.resim;
+  $('#ue-stok').value = a.stok; $('#ue-kdv').checked = !!a.kdv_ekle;
+  $('#ue-kat').innerHTML = '<option value="0">Kategori seçin</option>' + kats.map(c => `<option value="${c.id}" ${c.id === a.kategori ? 'selected' : ''}>${esc(c.yol)} (no ${c.id})</option>`).join('')
+    + (a.kategori && !kats.some(c => c.id === a.kategori) ? `<option value="${a.kategori}" selected>no ${a.kategori}</option>` : '');
+  ueFormDolu = true; $('#ue-kayit').textContent = '';
+}
+['ue-ornek', 'ue-onek', 'ue-resim', 'ue-stok', 'ue-kdv', 'ue-kat'].forEach(id => { $('#' + id).oninput = $('#' + id).onchange = () => { $('#ue-kayit').textContent = 'Kaydedilmemiş değişiklik var.'; }; });
+$('#ue-kaydet').onclick = async () => {
+  const r = await post('/api/urun_ekle/ayar', {ornek_sku: $('#ue-ornek').value, onek: $('#ue-onek').value, resim: +$('#ue-resim').value,
+    stok: +$('#ue-stok').value, kdv_ekle: $('#ue-kdv').checked, kategori: +$('#ue-kat').value});
+  if(r.ok){ toast('Ayarlar kaydedildi.'); ueFormDolu = false; ueTick(); }
+};
+$('#ue-kyenile').onclick = async () => {
+  const b = $('#ue-kyenile'), secili = +$('#ue-kat').value; b.disabled = true;
+  const r = await post('/api/urun_ekle/kategoriler'); b.disabled = false;
+  if(r.ok){ toast(`${nf(r.n)} kategori okundu.`); UEK.kategoriler = r.kategoriler; ueForm(); $('#ue-kat').value = secili; }
+};
+$('#ue-yukle').onclick = async () => {
+  const f = $('#ue-dosya').files[0]; if(!f){ toast('Önce Excel dosyasını seçin.'); return; }
+  const r = await api('/api/urun_ekle/yukle', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: f});
+  $('#ue-yhata').innerHTML = (r.hatalar || []).map(h => '⚠ ' + esc(h)).join('<br>');
+  if(r.ok) toast(`${nf(r.satir)} ürün okundu. Ayarları kontrol edip “Hepsini hazırla”ya basın.`);
+  ueTick();
+};
+$('#ue-hazirla').onclick = async () => {
+  if(!await ask('Her ürün için üreticinin sayfası okunur; ad, açıklama ve SEO hazırlanır, ürünün mağazada olup olmadığına bakılır. Mağazaya hiçbir şey yazılmaz.', {title: 'Ürünler hazırlansın mı?', ok: 'Hazırla'})) return;
+  const r = await post('/api/urun_ekle/hazirla', {}); if(r.msg) toast(r.msg); ueTick();
+};
+$('#ue-dur').onclick = async () => { await post('/api/urun_ekle/durdur'); ueTick(); };
+$('#ue-hepsi').onchange = () => { (UEK.satirlar || []).filter(x => x.durum === 'hazir').forEach(x => $('#ue-hepsi').checked ? ueSecili.add(x.sku) : ueSecili.delete(x.sku)); ueTick(); };
+setInterval(() => { if(document.querySelector('#v-urunekle.on') && UEK && UEK.running) ueTick(); }, 2000);
 
 
 /* ---------------- blog düzenle: yazı masası */

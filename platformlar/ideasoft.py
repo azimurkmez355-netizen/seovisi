@@ -230,6 +230,32 @@ class Ideasoft(Platform):
     def urun_yaz(self, pid, kayit):
         return self.call("PUT", f"products/{pid}", body=kayit)
 
+    def urun_ekle(self, kayit):
+        """Yeni ürün açar (POST products). Dönüş: Ideasoft'un yanıtı (yeni ürünün kaydı)."""
+        return self.call("POST", "products", body=kayit) or {}
+
+    # Yeni ürünün kaydına örnek üründen kopyalanan alanlar (para birimi, KDV, marka, garanti, havale indirimi, stok birimi)
+    URUN_ORNEK_ALANLAR = ("currency", "tax", "taxIncluded", "brand", "warranty", "moneyOrderDiscount", "stockTypeLabel",
+                          "discountType")
+
+    def yeni_urun_kaydi(self, ornek, alanlar):
+        """Yeni ürünün kaydı: örnek üründen URUN_ORNEK_ALANLAR, üstüne ortak alanlar
+        (ad, stok_kodu, barkod, fiyat, stok, aktif, kategoriler, slug, sayfa_basligi, meta_aciklama, anahtar_kelimeler)."""
+        k = {a: copy.deepcopy(ornek[a]) for a in self.URUN_ORNEK_ALANLAR if a in (ornek or {})}
+        k.update(name=alanlar["ad"], sku=alanlar["stok_kodu"], barcode=alanlar.get("barkod") or "",
+                 price1=alanlar["fiyat"], stockAmount=alanlar.get("stok", 0), status=1 if alanlar.get("aktif", True) else 0,
+                 discount=0, categories=[{"id": c} for c in alanlar.get("kategoriler") or []],
+                 slug=alanlar.get("slug") or "", pageTitle=alanlar.get("sayfa_basligi") or "",
+                 metaDescription=alanlar.get("meta_aciklama") or "", metaKeywords=alanlar.get("anahtar_kelimeler") or "")
+        if "fullName" in (ornek or {}):
+            k["fullName"] = alanlar["ad"]
+        return k
+
+    def gorsel_ekle(self, pid, ad, uzanti, veri, sira):
+        """Ürüne görsel yükler (product_images; veri: data:image/...;base64,...)."""
+        return self.call("POST", "product_images", body={"product": {"id": pid}, "filename": ad, "extension": uzanti,
+                                                        "sortOrder": sira, "attachment": veri})
+
     def urun_geri_yaz(self, pid, prod):
         """Ürünü yazmadan önceki kaydıyla geri yazar (korunan alan değiştiyse)."""
         return self.urun_yaz(pid, {k: v for k, v in prod.items() if k not in self.READONLY})

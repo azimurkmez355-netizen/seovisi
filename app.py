@@ -53,6 +53,7 @@ import eknot as EN  # noqa: E402
 import blog as BL  # noqa: E402
 import kalite as KA  # noqa: E402
 import kelime as KE  # noqa: E402
+import urun_ekle as UE  # noqa: E402
 import platformlar as PL  # noqa: E402
 from platformlar import ApiError, store_host  # noqa: E402,F401
 from platformlar.ideasoft import Ideasoft  # noqa: E402
@@ -4195,6 +4196,402 @@ def oto_tur():
             _cur.t = prev
 
 
+# ============================================================ yeni ürün ekleme (Excel'den)
+#
+# Excel'deki ürünler önce HAZIRLANIR: üreticinin ürün sayfası okunur (teknik veri, kutu içeriği, öne çıkan özellikler,
+# barkod denetimi), ad / hedef kelime / açıklama / SEO kurulur, ürünün mağazada olup olmadığına bakılır. Mağazaya hiçbir şey
+# yazılmaz. Kullanıcı önizlemeyi kontrol edip ürün ürün ya da toplu "Ekle" der. Her eklemede: örnek ürün ve stok kodu
+# yazmadan hemen önce yeniden okunur (stok kodu mağazada varsa eklenmez), ürün açılır, geri okunup ad / stok kodu / barkod /
+# fiyat / stok / durum / kategori karşılaştırılır (tutmazsa ürün pasife alınır ve toplu iş durur), sonra açıklama ve görseller
+# yazılır. Geri alma: seovisi'nin açtığı ürün pasife alınır (silinmez); abonelikten bağımsızdır.
+
+UE_AYAR = {"ornek_sku": "", "kategori": 0, "kategori_ad": "", "kdv_ekle": True, "resim": 8, "onek": "", "stok": 0}
+UE_SAYFA_MAX = 4 * 1024 * 1024         # üretici sayfası
+UE_GORSEL_MAX = 10 * 1024 * 1024       # tek görsel
+UE_IMZA = {b"\xff\xd8\xff": ("jpg", "jpeg"), b"\x89PNG": ("png", "png"), b"GIF8": ("gif", "gif")}
+
+
+def _ue_getir(url, sinir):
+    """İnternetteki bir adresten (https, iç ağ değil, yönlendirmeler de) en çok sinir bayt."""
+    u = urllib.parse.urlparse(url or "")
+    if u.scheme != "https" or not public_host(u.hostname or ""):
+        raise ValueError("adres internette bir https adresi değil")
+    opener = urllib.request.build_opener(_PublicRedirects, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "tr-TR,tr;q=0.9"})
+    with opener.open(req, timeout=40) as r:
+        veri = r.read(sinir + 1)
+    if len(veri) > sinir:
+        raise ValueError("dosya çok büyük")
+    return veri
+
+
+UE_GETIR = _ue_getir                   # testler sahte siteyle değiştirir
+
+
+def ue_ayar():
+    a = dict(UE_AYAR)
+    a.update({k: v for k, v in (CFG.get("urun_ekle") or {}).items() if k in UE_AYAR})
+    return a
+
+
+def ue_ayar_yaz(d):
+    """Ayarları denetleyip kaydeder. Ad, kategori, fiyat ya da resim ayarı değişince hazırlıklar yeniden yapılmalı."""
+    a = ue_ayar()
+    if "ornek_sku" in d:
+        a["ornek_sku"] = re.sub(r"\s+", "", str(d["ornek_sku"] or ""))[:40]
+    if "kategori" in d:
+        try:
+            a["kategori"] = max(0, int(d["kategori"] or 0))
+        except (TypeError, ValueError):
+            a["kategori"] = 0
+        a["kategori_ad"] = ""
+    if "kdv_ekle" in d:
+        a["kdv_ekle"] = bool(d["kdv_ekle"])
+    if "resim" in d:
+        try:
+            a["resim"] = max(0, min(12, int(d["resim"])))
+        except (TypeError, ValueError):
+            pass
+    if "onek" in d:
+        a["onek"] = re.sub(r"\s+", " ", str(d["onek"] or "")).strip()[:40]
+    if "stok" in d:
+        try:
+            a["stok"] = max(0, int(d["stok"] or 0))
+        except (TypeError, ValueError):
+            pass
+    if a != ue_ayar():
+        CFG.update(urun_ekle=a)
+        DBI.x("UPDATE yeniurun SET durum='bekliyor', plan=NULL, mesaj='Ayarlar değişti; yeniden hazırlayın.' "
+              "WHERE durum IN ('hazir','var')")
+    return a
+
+
+def ue_kategoriler():
+    """Kayıtlı kategoriler yoluyla (Üst > Alt), adına göre sıralı."""
+    cats = {r["id"]: (r["name"], r["parent"]) for r in DBI.q("SELECT id, name, parent FROM cat")}
+
+    def yol(i):
+        out, n = [], 0
+        while i in cats and n < 8:
+            out.append(cats[i][0])
+            i, n = cats[i][1], n + 1
+        return " > ".join(reversed(out))
+    return sorted(({"id": i, "yol": yol(i)} for i in cats), key=lambda x: ST.tr_lower(x["yol"]))
+
+
+def ue_kategorileri_yenile():
+    """Mağazanın kategori listesini Ideasoft'tan yeniden okur (yeni açılan kategoriler seçilebilsin)."""
+    cats, sayfa = [], 1
+    while sayfa < 100:
+        r = API.liste("categories", {"limit": 100, "page": sayfa}) or []
+        cats += [(c["id"], (c.get("name") or "").strip(), _ref_id(c.get("parent"))) for c in r if c.get("id")]
+        if len(r) < 100:
+            break
+        sayfa += 1
+    if cats:
+        with DBI.lock:
+            DBI.c.execute("DELETE FROM cat")
+            DBI.c.executemany("INSERT INTO cat(id, name, parent) VALUES(?,?,?)", cats)
+            DBI.c.commit()
+    return len(cats)
+
+
+def ue_yukle(veri):
+    """Excel'i okur ve ürünleri listeye alır (eklenmiş ya da pasife alınmış satırlar korunur). Mağazaya yazmaz."""
+    urunler, hatalar = UE.tablo(UE.xlsx_oku(veri), ue_ayar()["resim"])
+    kalan = {r["sku"] for r in DBI.q("SELECT sku FROM yeniurun WHERE durum IN ('eklendi','pasif')")}
+    with DBI.lock:
+        DBI.c.execute("DELETE FROM yeniurun WHERE durum NOT IN ('eklendi','pasif')")
+        for u in urunler:
+            if u["sku"] in kalan:
+                continue
+            DBI.c.execute("INSERT OR REPLACE INTO yeniurun(sku, sira, veri, plan, durum, mesaj, pid, zaman) "
+                          "VALUES(?,?,?,NULL,?,?,NULL,?)",
+                          (u["sku"] or f"SATIR-{u['sira']}", u["sira"], json.dumps(u, ensure_ascii=False),
+                           "sorunlu" if u["sorunlar"] else "bekliyor",
+                           "Excel'de: " + ", ".join(u["sorunlar"]) + "." if u["sorunlar"] else "Hazırlanmayı bekliyor.",
+                           datetime.now().strftime("%Y-%m-%d %H:%M")))
+        DBI.c.commit()
+    log(f"Ürün ekleme: Excel'den {len(urunler)} ürün okundu" + (f", {len(hatalar)} satırda sorun var." if hatalar else "."))
+    return {"satir": len(urunler), "hatalar": hatalar, "korunan": len(kalan)}
+
+
+def _ue_ornek():
+    """Ayarlardaki örnek ürün (para birimi, KDV, marka, garanti buradan). Dönüş: (ürün, hata mesajı)."""
+    sku = ue_ayar()["ornek_sku"]
+    if not sku:
+        return None, "Örnek ürünün stok kodunu yazın (para birimi, KDV, marka ve garanti ondan alınır)."
+    p = API.find(sku)
+    if not p:
+        return None, f"Örnek ürün ({sku}) mağazada bulunamadı."
+    return API.get_product(p["id"]), None
+
+
+def _ue_fiyat(u, ornek, a):
+    """Mağazaya yazılacak fiyat: Excel'deki fiyat, KDV eklensin seçiliyse ve örnek ürün KDV dahil girildiyse KDV'siyle."""
+    f = float(u["fiyat"] or 0)
+    kdv = _num(ornek.get("tax")) or 0
+    if a["kdv_ekle"] and kdv and str(ornek.get("taxIncluded")) in ("1", "True", "true"):
+        return round(f * (1 + kdv / 100), 2), f"Excel {f:g} + %{kdv:g} KDV"
+    return round(f, 2), f"Excel {f:g}"
+
+
+def ue_hazirla_bir(row, ornek, kardes):
+    """Bir ürünün önizlemesini kurar; mağazaya yazmaz. Dönüş: durum."""
+    u = json.loads(row["veri"])
+    sku, a = row["sku"], ue_ayar()
+    if u.get("sorunlar"):
+        return "sorunlu"
+    uyar, ure = [], {}
+    if u.get("sayfa"):
+        try:
+            ure = UE.uretici_oku(UE_GETIR(u["sayfa"], UE_SAYFA_MAX).decode("utf-8", "replace"), sku)
+        except (urllib.error.URLError, socket.timeout, ConnectionError, ValueError) as e:
+            uyar.append(f"Üretici sayfası okunamadı ({str(e)[:80]}); yalnızca Excel'deki bilgiler kullanıldı.")
+        if ure.get("gtin") and u.get("barkod") and ure["gtin"] != u["barkod"]:
+            msg = f"Barkod üretici sayfasındakiyle aynı değil (sayfada {ure['gtin']})."
+            DBI.x("UPDATE yeniurun SET durum='sorunlu', mesaj=?, plan=NULL WHERE sku=?", (msg, sku))
+            return "sorunlu"
+    var = API.find(sku)
+    if var:
+        DBI.x("UPDATE yeniurun SET durum='var', pid=?, plan=NULL, mesaj=? WHERE sku=?",
+              (var["id"], f"Bu stok kodu mağazada zaten var (ürün no {var['id']}); eklenmez.", sku))
+        return "var"
+    ad, kw = UE.ad_ve_kelime(u, a["onek"], kardes.get(u.get("model") or "", 0) > 1)
+    tur = UE.tur_adi(u.get("ad"), u.get("model"))
+    kaynak = UE.kaynak_aciklama(u, ure)
+    method = CFG.get("count_method") or SAFE_METHODS
+    urun = {"name": ad, "brand": ornek.get("brand"), "categories": [{"id": 0, "name": tur}]}
+    plan = SM.build_machine_seo(urun, kaynak, kw, sku=sku, barcode=u.get("barkod") or "", method=method,
+                                target=float(CFG.get("target_density") or 2.5), prof=PR.with_brand(PROFILE(), urun),
+                                sablon=sablon(), kullanim_varsayilan=False)
+    sc = ST.seo_score(ad, plan["keyword"], plan["details_html"], plan["pageTitle"], plan["metaDescription"], method)
+    fiyat, fiyat_not = _ue_fiyat(u, ornek, a)
+    resimler = (u.get("resimler") or [x for x in ure.get("resimler") or [] if x.startswith("https://")])[: a["resim"]]
+    if not resimler:
+        uyar.append("Görsel yok; ürün görselsiz eklenir.")
+    if not ure.get("teknik"):
+        uyar.append("Teknik veri bulunamadı.")
+    p = {"ad": ad, "kelime": plan["keyword"], "html": plan["details_html"], "pageTitle": plan["pageTitle"],
+         "metaDescription": plan["metaDescription"], "metaKeywords": plan["metaKeywords"], "slug": slugify(ad),
+         "fiyat": fiyat, "fiyat_not": fiyat_not, "para": (ornek.get("currency") or {}).get("abbr") or "",
+         "stok": a["stok"], "kategori": a["kategori"], "kategori_ad": a["kategori_ad"], "resimler": resimler,
+         "puan": round(100 * (13 - len(sc["fails"])) / 13), "eksikler": sc["fails"], "yogunluk": sc["density"],
+         "kaynak": {"teknik": len(ure.get("teknik") or []), "kapsam": len(ure.get("kapsam") or []),
+                    "ozellik": len(ure.get("ozellik") or [])}, "uyarilar": uyar}
+    DBI.x("UPDATE yeniurun SET durum='hazir', plan=?, pid=NULL, mesaj=? WHERE sku=?",
+          (json.dumps(p, ensure_ascii=False), " ".join(uyar) or "Hazır; kontrol edip ekleyin.", sku))
+    return "hazir"
+
+
+def _ue_pasif_yap(pid, sku):
+    """seovisi'nin açtığı ürünü pasife alır (yalnızca stok kodu tutuyorsa). Dönüş: hata mesajı ya da None."""
+    prod = API.get_product(pid)
+    if (prod.get("sku") or "").strip().upper() != sku.upper():
+        return f"Ürün no {pid} artık bu stok kodunda değil; dokunulmadı."
+    if str(prod.get("status")) in ("0", "False"):
+        return None
+    once = Ideasoft.fingerprint(prod)
+    kayit = API.yazilacak(prod)
+    kayit["status"] = 0
+    API.urun_yaz(pid, kayit)
+    after = API.get_product(pid)
+    fark = [k for k, v in once.items() if k not in ("status", "images") and Ideasoft.fingerprint(after).get(k) != v]
+    if str(after.get("status")) not in ("0", "False"):
+        return "Ideasoft ürünü pasife almadı."
+    if fark:
+        log(f"Ürün {pid} pasife alınırken şu alanlar da değişti: {', '.join(fark)}", "err")
+    return None
+
+
+def ue_ekle_bir(sku):
+    """Hazırlanan ürünü mağazaya ekler. Dönüş: (durum, mesaj). durum 'koruma': toplu iş durmalı."""
+    row = DBI.q("SELECT * FROM yeniurun WHERE sku=?", (sku,), one=True)
+    if not row or row["durum"] != "hazir" or not row["plan"]:
+        return "hata", "Bu ürün eklenmeye hazır değil (önce hazırlayın)."
+    engel = yazma_engeli("urun_ekle")
+    if engel:
+        return "hata", engel
+    plan, a = json.loads(row["plan"]), ue_ayar()
+    if plan.get("kategori") != a["kategori"] or not a["kategori"]:
+        return "hata", "Kategori ayarı değişti; ürünü yeniden hazırlayın."
+    ornek, hata = _ue_ornek()
+    if hata:
+        return "hata", hata
+    var = API.find(sku)                                   # yazmadan hemen önce: mükerrer açılmasın
+    if var:
+        DBI.x("UPDATE yeniurun SET durum='var', pid=?, mesaj=? WHERE sku=?",
+              (var["id"], f"Bu stok kodu mağazada zaten var (ürün no {var['id']}); eklenmedi.", sku))
+        return "var", "Mağazada zaten var."
+    u = json.loads(row["veri"])
+    kayit = API.yeni_urun_kaydi(ornek, {
+        "ad": plan["ad"], "stok_kodu": sku, "barkod": u.get("barkod") or "", "fiyat": plan["fiyat"], "stok": plan["stok"],
+        "aktif": True, "kategoriler": [a["kategori"]], "slug": plan["slug"], "sayfa_basligi": plan["pageTitle"],
+        "meta_aciklama": plan["metaDescription"], "anahtar_kelimeler": plan["metaKeywords"]})
+    loc = kw_loc()
+    if loc.get("res") == "product":
+        jset(kayit, loc["path"], plan["kelime"])
+    r = API.urun_ekle(kayit)
+    pid = _ref_id((r or {}).get("id")) if isinstance(r, dict) else None
+    if not pid:
+        f = API.find(sku)
+        pid = f["id"] if f else None
+    if not pid:
+        msg = f"Ideasoft ürünü açmadı: {json.dumps(r, ensure_ascii=False)[:200]}"
+        DBI.x("UPDATE yeniurun SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+        return "hata", msg
+    DBI.x("UPDATE yeniurun SET pid=?, zaman=? WHERE sku=?", (pid, datetime.now().strftime("%Y-%m-%d %H:%M"), sku))
+
+    def koruma(neden):
+        try:
+            _ue_pasif_yap(pid, sku)
+        except ApiError:
+            pass
+        msg = f"Ürün açıldı ama {neden}; ürün pasife alındı, toplu ekleme durduruldu. Panelde kontrol edin (ürün no {pid})."
+        DBI.x("UPDATE yeniurun SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+        log(f"Ürün ekleme {sku}: {msg}", "err")
+        return "koruma", msg
+
+    after = API.get_product(pid)
+    bek = {"name": plan["ad"], "sku": sku, "barcode": u.get("barkod") or "", "price1": plan["fiyat"],
+           "stockAmount": plan["stok"], "status": 1}
+    fark = [k for k, v in bek.items() if (abs((_num(after.get(k)) or 0) - v) > 0.005 if isinstance(v, (int, float))
+                                          else str(after.get(k) or "").strip() != str(v))]
+    if a["kategori"] not in _cat_ids(after):
+        fark.append("kategori")
+    if fark:
+        return koruma(f"kaydedilen alanlar beklenenden farklı ({', '.join(fark)})")
+
+    API.aciklama_yaz(pid, after, API.get_detail(after), plan["html"])
+    if loc and loc.get("res") != "product":
+        kw_write(pid, plan["kelime"], None)
+    yuklenen, gorsel_hata = 0, []
+    for i, url in enumerate(plan.get("resimler") or [], start=1):
+        try:
+            veri = UE_GETIR(url, UE_GORSEL_MAX)
+            tur = next((t for imza, t in UE_IMZA.items() if veri.startswith(imza)), None)
+            if not tur and veri[:4] == b"RIFF" and veri[8:12] == b"WEBP":
+                tur = ("webp", "webp")
+            if not tur:
+                raise ValueError("görsel değil")
+            API.gorsel_ekle(pid, f"{plan['slug'][:50]}-{i}", tur[0], f"data:image/{tur[1]};base64," +
+                            base64.b64encode(veri).decode(), i)
+            yuklenen += 1
+        except (ApiError, urllib.error.URLError, socket.timeout, ConnectionError, ValueError) as e:
+            gorsel_hata.append(f"{i}. görsel: {str(e)[:80]}")
+    son = API.get_product(pid)
+    fp_once, fp_son = Ideasoft.fingerprint(after), Ideasoft.fingerprint(son)
+    fark = [k for k, v in fp_once.items() if k != "images" and fp_son.get(k) != v]
+    if fark:
+        return koruma(f"açıklama / görsel yazılırken korunan alanlar değişti ({', '.join(fark)})")
+    sorun = []
+    if ST.strip_tags((API.get_detail(son) or {}).get("details")) != ST.strip_tags(plan["html"]):
+        sorun.append("açıklama kaydedilmedi")
+    if plan.get("resimler") and yuklenen < len(plan["resimler"]):
+        sorun.append(f"{len(plan['resimler']) - yuklenen} görsel yüklenemedi ({'; '.join(gorsel_hata)[:200]})")
+    msg = f"Eklendi (ürün no {pid}), {yuklenen} görsel." + (" Ama " + ", ".join(sorun) + "." if sorun else "")
+    DBI.x("UPDATE yeniurun SET durum='eklendi', mesaj=? WHERE sku=?", (msg, sku))
+    olay("urun_ekle", pid)
+    log(f"Yeni ürün eklendi: {plan['ad']} (no {pid}).{' ' + ', '.join(sorun) + '.' if sorun else ''}",
+        "warn" if sorun else "ok")
+    return "eklendi", msg
+
+
+def ue_pasif(sku):
+    """Geri alma: seovisi'nin eklediği ürünü pasife alır. Dönüş: (durum, mesaj)."""
+    row = DBI.q("SELECT pid, durum FROM yeniurun WHERE sku=?", (sku,), one=True)
+    if not row or not row["pid"] or row["durum"] not in ("eklendi", "hata"):
+        return "hata", "Bu ürün seovisi ile eklenmemiş."
+    hata = _ue_pasif_yap(row["pid"], sku)
+    if hata:
+        return "hata", hata
+    DBI.x("UPDATE yeniurun SET durum='pasif', mesaj=? WHERE sku=?",
+          (f"Pasife alındı (ürün no {row['pid']}); sitede görünmez. Silmek isterseniz Ideasoft panelinden silebilirsiniz.", sku))
+    olay("geri", row["pid"])
+    log(f"Eklenen ürün pasife alındı: {sku} (no {row['pid']}).", "ok")
+    return "pasif", "Ürün pasife alındı."
+
+
+class UrunEkle:
+    """Excel'den ürün ekleme işleri: hazırlama (mağazaya yazmaz) ve kullanıcı onaylı ekleme (sırayla, tek tek)."""
+
+    def __init__(self):
+        DBI.x("""CREATE TABLE IF NOT EXISTS yeniurun(sku TEXT PRIMARY KEY, sira INTEGER, veri TEXT, plan TEXT, durum TEXT,
+                 mesaj TEXT, pid INTEGER, zaman TEXT)""")
+        self.running, self.kind, self.done, self.todo, self.stop_flag, self.son = False, "", 0, 0, False, ""
+
+    def start(self, kind, skus=None):
+        if self.running:
+            return "Başka bir ürün ekleme işi sürüyor."
+        durumlar = ("bekliyor", "hazir", "var", "sorunlu") if kind == "hazirla" else ("hazir",)
+        rows = [r["sku"] for r in DBI.q(f"SELECT sku FROM yeniurun WHERE durum IN ({','.join('?' * len(durumlar))}) "
+                                        "ORDER BY sira", durumlar)]
+        if skus:
+            rows = [s for s in rows if s in set(skus)]
+        if not rows:
+            return "İşlenecek ürün yok."
+        a = ue_ayar()
+        if kind == "hazirla":
+            if not a["kategori"]:
+                return "Önce ürünlerin ekleneceği kategoriyi seçin."
+            k = API.kategori(a["kategori"])
+            if not _ref_id(k.get("id")):
+                return f"{a['kategori']} numaralı kategori mağazada bulunamadı."
+            a["kategori_ad"] = k.get("name") or ""
+            CFG.update(urun_ekle=a)
+        ornek, hata = _ue_ornek()
+        if hata:
+            return hata
+        self.running, self.kind, self.done, self.todo, self.stop_flag, self.son = True, kind, 0, len(rows), False, ""
+        spawn(self._run, kind, rows, ornek)
+        return f"{len(rows)} ürün " + ("hazırlanıyor (mağazaya yazılmaz)." if kind == "hazirla" else "ekleniyor.")
+
+    def stop(self):
+        self.stop_flag = True
+
+    def _run(self, kind, skus, ornek):
+        try:
+            kardes = Counter(json.loads(r["veri"]).get("model") or "" for r in DBI.q("SELECT veri FROM yeniurun"))
+            for sku in skus:
+                if self.stop_flag:
+                    break
+                try:
+                    if kind == "hazirla":
+                        row = DBI.q("SELECT * FROM yeniurun WHERE sku=?", (sku,), one=True)
+                        ue_hazirla_bir(row, ornek, kardes)
+                    else:
+                        durum, msg = ue_ekle_bir(sku)
+                        self.son = msg
+                        if durum == "koruma":
+                            self.stop_flag = True
+                except Exception as e:  # noqa: BLE001
+                    DBI.x("UPDATE yeniurun SET durum='hata', mesaj=? WHERE sku=?", (f"Hata: {str(e)[:200]}", sku))
+                    log(f"Ürün ekleme {sku}: {e}", "err")
+                    if kind == "ekle":
+                        self.stop_flag = True          # eklemede beklenmeyen hata: kalanlar beklesin
+                self.done += 1
+        finally:
+            log(f"Ürün {'hazırlama' if kind == 'hazirla' else 'ekleme'} "
+                f"{'durduruldu' if self.stop_flag and self.done < self.todo else 'bitti'}: {self.done}/{self.todo}.", "ok")
+            self.running = False
+
+    def durum(self):
+        sayi = {r["durum"]: r["n"] for r in DBI.q("SELECT durum, COUNT(*) n FROM yeniurun GROUP BY durum")}
+        satirlar = []
+        for r in DBI.q("SELECT sku, sira, veri, plan, durum, mesaj, pid, zaman FROM yeniurun ORDER BY sira"):
+            u, p = json.loads(r["veri"]), json.loads(r["plan"]) if r["plan"] else None
+            satirlar.append({"sku": r["sku"], "sira": r["sira"], "excel_ad": u.get("ad"), "model": u.get("model"),
+                             "barkod": u.get("barkod"), "excel_fiyat": u.get("fiyat"), "durum": r["durum"],
+                             "mesaj": r["mesaj"], "pid": r["pid"], "zaman": r["zaman"],
+                             "plan": {k: v for k, v in p.items() if k != "html"} if p else None})
+        return {"running": self.running, "kind": self.kind, "done": self.done, "todo": self.todo, "son": self.son,
+                "sayi": sayi, "satirlar": satirlar, "ayar": ue_ayar(),
+                "panel": API.panel_adresleri().get("urun") if CFG.get("store") else ""}
+
+
+UEKLE = _Ref("uekle")
+
+
 # ============================================================ uygulama kaldırılınca veri silme
 #
 # Mağaza uygulamayı kaldırınca (Ideasoft erişim anahtarını reddeder ya da ileride kaldırma bildirimi gelir) "kaldırıldı"
@@ -4302,6 +4699,7 @@ class Tenant:
             self.eknot = EkNot()
             self.blog = BlogYazari()
             self.rapor = Raporlar()
+            self.uekle = UrunEkle()
         finally:
             _cur.t = prev
 
@@ -4364,6 +4762,7 @@ WRITE_ROUTES = {
     "/api/eknot/yaz": "ek_not",                    # notu kaldırmak (/api/eknot/kaldir, geri_al) geri almadır, listede yok
     "/api/blog/gonder": "blog", "/api/blog/kategori_ekle": "blog",   # yayından kaldırmak (/api/blog/kaldir) geri almadır
     "/api/blog/oto/simdi": "blog",                 # zamanlanmış yayın da blog_oto_engel ile aynı izni denetler
+    "/api/urun_ekle/ekle": "urun_ekle",            # her ürün eklenmeden önce ue_ekle_bir de denetler; pasife almak geri almadır
 }
 
 
@@ -5104,6 +5503,11 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"sablon": sablon(), "secenekler": TPL.secenekler()})
         if p == "/api/otopilot":
             return self._send(200, OTO.state())
+        if p == "/api/urun_ekle":
+            return self._send(200, dict(UEKLE.durum(), kategoriler=ue_kategoriler()))
+        if p == "/api/urun_ekle/urun":
+            r = DBI.q("SELECT plan FROM yeniurun WHERE sku=?", (q.get("sku") or "",), one=True)
+            return self._send(200, {"plan": json.loads(r["plan"])} if r and r["plan"] else {"error": "Önizleme yok."})
         if p == "/api/eknot":
             sekme = q.get("sekme") if q.get("sekme") in ("eklenecek", "eklendi", "atlandi") else "eklenecek"
             return self._send(200, EKNOT.durum(sekme, (q.get("q") or "").strip(), max(0, int(q.get("sayfa") or 0))))
@@ -5411,6 +5815,29 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/linkler/stop":
             LINKS.stop()
             return self._send(200, {"msg": "Durduruluyor; önceki sonuçlar korunacak."})
+        if p == "/api/urun_ekle/yukle":    # Excel dosyası (ham gövde); mağazaya yazmaz
+            if UEKLE.running:
+                return self._send(200, {"error": "Süren işi bekleyin."})
+            try:
+                return self._send(200, dict(ue_yukle(self._body()), ok=True))
+            except UE.TabloHatasi as e:
+                return self._send(200, {"error": str(e)})
+        if p == "/api/urun_ekle/ayar":
+            if UEKLE.running:
+                return self._send(200, {"error": "Süren işi bekleyin."})
+            return self._send(200, {"ok": True, "ayar": ue_ayar_yaz(self._json())})
+        if p == "/api/urun_ekle/kategoriler":
+            return self._send(200, {"ok": True, "n": ue_kategorileri_yenile(), "kategoriler": ue_kategoriler()})
+        if p in ("/api/urun_ekle/hazirla", "/api/urun_ekle/ekle"):
+            skus = [str(s) for s in (self._json().get("skus") or [])][:1000]
+            msg = UEKLE.start("hazirla" if p.endswith("hazirla") else "ekle", skus or None)
+            return self._send(200, {"msg": msg})
+        if p == "/api/urun_ekle/durdur":
+            UEKLE.stop()
+            return self._send(200, {"msg": "Durduruluyor; o anki ürün bitince durur."})
+        if p == "/api/urun_ekle/pasif":     # geri alma: eklenen ürünü pasife alır (abonelikten bağımsız)
+            durum, msg = ue_pasif(str(self._json().get("sku") or ""))
+            return self._send(200, {"msg": msg} if durum == "pasif" else {"error": msg})
         if p == "/api/eknot/ayar":
             CFG.update(ek_not=EN.birlestir(CFG.get("ek_not"), self._json()))
             return self._send(200, {"ok": True, "ayar": eknot_ayar()})
