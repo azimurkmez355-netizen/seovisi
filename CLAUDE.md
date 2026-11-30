@@ -48,6 +48,8 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
   - Testler `SEOVISI_TEST=1` ile çalışır (`hepsi.py` koyar): anahtar kelime araştırması Google'a istek göndermez.
   - `test_urun_ekle.py`: Excel'den ürün ekleme (tablo okuma ve denetimi, üretici sayfası, ad / hedef kelime, kaynak açıklama);
     mağazaya yazan kısmı `test_yazma_guvenligi.UrunEkleme` (hazırlık yazmaz, mükerrer stok kodu, fiyat tutmazsa pasif, pasife alma).
+    Ürün özellikleri `test_yazma_guvenligi.UrunOzellik` (hazırlık yazmaz, grup / ad / değer bir kez açılır, yalnızca seovisi'nin
+    eklediği ürün, korunan alan değişirse geri yazma, kaldırma).
   - `test_otopilot.py`: yeni ürün otopilotu (bellekteki sahte mağaza; kategori analizinin kararını belirleyen `guclu_oneri`).
   - `hepsi.py` testlerin projenin `data` klasörünü oluşturmadığını da denetler.
   - `test_yazma_guvenligi.py`: bellekteki sahte Ideasoft ile yazma güvenliği, yedek ve geri alma. Yazma koduna dokunan her değişiklikte buraya test ekle.
@@ -90,6 +92,7 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
 | `kelime.py` | Blog hedef kelimesi araştırması: ürün adından adaylar, Google arama önerileri (hız sınırı, hata kesici), yerel puan, yamyamlaşma cezası. |
 | `kalite.py` | seovisi kalite kapısı: kendi SEO puanı, Türkçe okunabilirlik (Ateşman), meta / içerik özgünlüğü (MinHash dizini), sınırlar (`SINIRLAR`). Yalnızca hesaplar. |
 | `urun_ekle.py` | Excel'den ürün ekleme: xlsx okuma (zipfile + XML), satır denetimi (stok kodu, EAN, fiyat), üretici (Bosch Professional) sayfasından barkod, teknik veri, kutu içeriği, öne çıkan özellikler; ad, hedef kelime, kaynak açıklama. Yalnızca hesaplar. |
+| `ozellik.py` | Ürün özellikleri (Ideasoft filtreleri): üreticinin teknik verisinden ve Excel satırından [(ad, değer)]; seri, ürün türü, paket (solo / set), pakette akü. Yalnızca hesaplar. |
 | `profil.py` | Mağaza profili (mağaza adı, varsayılan marka) ve Türkçe ekler (`loc`, `gen`). |
 | `ui/index.html` | Tek sayfalık panel; saf JS (`$`, `api`, `post`, `ask`, `show`). Bütün betik tek kapsamda: yeni üst düzey ad ve öğe kimliği var olanlarla çakışmamalı (`test_panel.py`). |
 | `ui/giris.html` | Mağaza giriş sayfası (sunucu kipi, oturumsuz `/`). Koyu, hareketli; `login_page()` hata iletisini `HATA_ALANI` yerine yazar (dosyada bu ad tek kez geçmeli). Çerçeve içi kapı girişi betiği buradadır. |
@@ -310,6 +313,21 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
 - Geri alma `ue_pasif` (`/api/urun_ekle/pasif`): yalnızca seovisi'nin açtığı ve stok kodu tutan ürün pasife alınır; silinmez.
 - Ideasoft'un yeni ürün ve `product_images` alanları gerçek mağazada ilk üründe doğrulanacak.
 
+### Ürün özellikleri / filtreler (`ozellik.py`, `app.py` "ürün özellikleri" bölümü)
+
+- Ürün ekle sayfasının 4. bölümü (`uo` önekli). Yalnızca seovisi'nin eklediği ürünler (`yeniurun` durum eklendi); tablo `ozellik`
+  (durum: hazir | yazildi | hata | kaldirildi; liste [(ad, değer)], yazilan [(ad_id, [değer_id])]).
+- Hazırlama (`oz_hazirla_bir`) üreticinin sayfasını yeniden okur, mağazaya yazmaz. Ad ve değerler üreticinin yazdığı gibi; 60
+  karakterden uzun değer alınmaz.
+- Yazma (`oz_yaz_bir`, `/api/ozellik/yaz`, paket özelliği `urun_ekle`): grup ayarı `ozellik_grup` (varsayılan "Elektrikli El
+  Aletleri"; yoksa açılır), eksik ad / değer `_OzSozluk` ile bir kez açılır. `API.urun_ozellik_yaz`: PUT products,
+  `specGroup: {id, specNames: [{id, specValues: [{id}]}]}`; ürünün önceki özelliklerinin yerine geçer (Ideasoft okumada
+  vermiyor). Ürün yeniden okunur, stok kodu tutmalı; korunan alan değişirse eski hâline yazılır ve iş durur; bağ
+  `?specValue=` ile doğrulanır. Olay `ozellik`.
+- Kaldırma (`oz_kaldir`, `/api/ozellik/kaldir`) geri almadır: `specGroup: null`. Ideasoft reddederse panelden kaldırılması
+  söylenir (gerçek mağazada denenmedi).
+- Ideasoft uygulamasında spec_read / spec_create / spec_update izinleri gerekir.
+
 ### Uyarılar (`uyari.py`)
 
 - SEO taraması ürün kayıtlarından fiyat, indirim, alış fiyatı, stok, durum, seçenek ve kategori bilgisini `urunbilgi` tablosuna yazar
@@ -381,4 +399,4 @@ Bu kurallar hiçbir zaman gevşetilmemeli:
 - Faz 1'in kod işleri bitti. Kalan: gerçek Ideasoft test mağazasıyla uçtan uca deneme (çerçeve içi giriş, abonelik, Ideasoft'un
   HTML kelime sayımı).
 - Faz 2 sürüyor; Excel'den ürün ekleme (gerçek mağazada ilk ürünle doğrulanacak), kurulum sihirbazı, açıklama şablonu ayarları, yeni ürün otopilotu, uyarılar, kopya ürün tespiti, kırık bağlantı taraması toplu şablon
-  geçişi, aylık rapor, haftalık tarama, ek not ve Blog Düzenle bitti. Kalan: özellik doldurma, raporun e-postayla gönderimi. Ayrıntılar `YOL_HARITASI.md` içinde.
+  geçişi, aylık rapor, haftalık tarama, ek not ve Blog Düzenle bitti. Ürün özellikleri seovisi'nin eklediği ürünler için yapıldı (gerçek mağazada ilk yazmayla doğrulanacak); var olan ürünlerin açıklamadan doldurulması ve raporun e-postayla gönderimi kalan. Ayrıntılar `YOL_HARITASI.md` içinde.

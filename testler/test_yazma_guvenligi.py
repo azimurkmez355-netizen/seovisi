@@ -347,10 +347,18 @@ class SahteMagaza:
         self.urunler = {7: copy.deepcopy(ORNEK)}
         self.detaylar, self.gorseller, self.istekler = {}, [], []
         self.sira, self.fiyat_boz = 100, False
+        # ürün özellikleri: grup / ad / değer kayıtları; ürünün bağları ayrı tutulur (GET products/<id> vermez)
+        self.spec = {"spec_groups": {}, "spec_names": {}, "spec_values": {}}
+        self.bag, self.spec_sira, self.ozellik_fiyat_boz, self.kaldirma_reddet = {}, 900, False, False
 
     def call(self, method, path, params=None, body=None, tries=6):
         self.istekler.append((method, path))
         parts, params = path.strip("/").split("/"), params or {}
+        if parts[0] in self.spec:
+            return self._spec(method, parts, params, body)
+        if method == "GET" and parts == ["products"] and "specValue" in params:
+            v = int(params["specValue"])
+            return [copy.deepcopy(self.urunler[pid]) for pid, d in self.bag.items() if v in d] if params.get("page", 1) == 1 else []
         if method == "GET" and parts == ["products"]:
             sku = params.get("q[sku]") or params.get("sku")
             return [copy.deepcopy(p) for p in self.urunler.values() if sku and p.get("sku") == sku]
@@ -368,7 +376,20 @@ class SahteMagaza:
         if method == "PUT" and parts[0] == "products":
             for k in app.READONLY:
                 assert k not in body, f"salt okunur alan gönderildi: {k}"
-            self.urunler[int(parts[1])].update(copy.deepcopy(body))
+            body = copy.deepcopy(body)
+            if "specGroup" in body:
+                sg = body.pop("specGroup")
+                if sg is None:
+                    if self.kaldirma_reddet:
+                        raise app.ApiError(400, '{"errors":{"specGroup":"This value should not be null."}}')
+                    self.bag.pop(int(parts[1]), None)
+                elif not sg.get("specNames"):                      # Ideasoft'un gerçek cevabı (2026-11-29)
+                    raise app.ApiError(400, '{"errors":{"specGroup":{"specNames":"This value should not be blank."}}}')
+                else:
+                    self.bag[int(parts[1])] = {v["id"] for n in sg["specNames"] for v in n["specValues"]}
+                    if self.ozellik_fiyat_boz:
+                        body["price1"] = 1.0
+            self.urunler[int(parts[1])].update(body)
             return copy.deepcopy(self.urunler[int(parts[1])])
         if method == "GET" and parts == ["product_details"]:
             return [copy.deepcopy(d) for d in self.detaylar.values() if d["product"]["id"] == params.get("product")]
@@ -388,8 +409,26 @@ class SahteMagaza:
     def yazmalar(self):
         return [i for i in self.istekler if i[0] != "GET"]
 
+    def _spec(self, method, parts, params, body):
+        tablo = self.spec[parts[0]]
+        if method == "GET":
+            if params.get("page", 1) != 1:
+                return []
+            out = list(tablo.values())
+            if "specGroup" in params:
+                out = [x for x in out if (x.get("specGroup") or {}).get("id") == params["specGroup"]]
+            if "specName" in params:
+                out = [x for x in out if (x.get("specName") or {}).get("id") == params["specName"]]
+            return copy.deepcopy(out)
+        if method == "POST":
+            assert body.get("name"), "adsız özellik"
+            self.spec_sira += 1
+            tablo[self.spec_sira] = dict(copy.deepcopy(body), id=self.spec_sira)
+            return copy.deepcopy(tablo[self.spec_sira])
+        raise app.ApiError(404, "sahte api")
 
-class UrunEkleme(unittest.TestCase):
+
+class _UrunTaban(unittest.TestCase):
     def setUp(self):
         from testler.test_urun_ekle import URETICI, ornek_excel
         self.tmp = tempfile.mkdtemp(prefix="seovisi-urunekle-")
@@ -431,6 +470,8 @@ class UrunEkleme(unittest.TestCase):
     def plan(self, sku):
         return json.loads(app.DBI.q("SELECT plan FROM yeniurun WHERE sku=?", (sku,), one=True)["plan"])
 
+
+class UrunEkleme(_UrunTaban):
     def test_hazirlama_magazaya_yazmaz(self):
         rows = self.hazirla()
         self.assertEqual(self.api.yazmalar(), [])
@@ -521,6 +562,110 @@ class UrunEkleme(unittest.TestCase):
         for url in ("http://uretici.example/a", "https://127.0.0.1/a", "https://localhost/a", "file:///etc/passwd"):
             with self.assertRaises(ValueError):
                 self._getir(url, 1000)
+
+
+class UrunOzellik(_UrunTaban):
+    """Eklenen ürünlere ürün özellikleri (filtreler)."""
+
+    def ekle(self, *skus):
+        self.hazirla()
+        for sku in skus:
+            self.assertEqual(app.ue_ekle_bir(sku)[0], "eklendi")
+        return {sku: app.DBI.q("SELECT pid FROM yeniurun WHERE sku=?", (sku,), one=True)["pid"] for sku in skus}
+
+    def ozellik(self, sku):
+        r = app.DBI.q("SELECT * FROM ozellik WHERE sku=?", (sku,), one=True)
+        return dict(r) if r else None
+
+    def test_hazirlama_yazmaz_ve_ureticiden_okur(self):
+        self.ekle("06019R2100", "06019R2101")
+        once = len(self.api.yazmalar())
+        self.assertEqual(app.oz_hazirla_bir("06019R2100"), "hazir")
+        self.assertEqual(app.oz_hazirla_bir("06019R2101"), "hazir")
+        self.assertEqual(app.oz_hazirla_bir("1600A036ZB"), "atla")            # eklenmemiş ürün
+        self.assertEqual(len(self.api.yazmalar()), once)
+        solo = dict(json.loads(self.ozellik("06019R2100")["liste"]))
+        sett = dict(json.loads(self.ozellik("06019R2101")["liste"]))
+        self.assertEqual((solo["Seri"], solo["Akü gerilimi"], solo["Tork kademeleri"]), ("Expert", "18,0 V", "21"))
+        self.assertNotIn("Titreşim emisyon değeri ah", solo)
+        self.assertTrue(solo["Paket"].startswith("Solo"))
+        self.assertEqual((sett["Paket"], sett["Pakette Akü"]), ("Akü ve Şarj Cihazlı Set", "2 x 4,0 Ah"))
+
+    def test_yazma_grubu_adlari_degerleri_acar_ve_baglar(self):
+        pid = self.ekle("06019R2100", "06019R2101")
+        app.oz_hazirla_bir("06019R2100")
+        app.oz_hazirla_bir("06019R2101")
+        once = copy.deepcopy(self.api.urunler)
+        app.OZIS.running = True
+        app.OZIS._run("yaz", ["06019R2100", "06019R2101"])
+        self.assertEqual(self.ozellik("06019R2100")["durum"], "yazildi", self.ozellik("06019R2100")["mesaj"])
+        self.assertEqual(self.ozellik("06019R2101")["durum"], "yazildi")
+        g = self.api.spec["spec_groups"]
+        self.assertEqual([x["name"] for x in g.values()], ["Elektrikli El Aletleri"])
+        adlar = [x["name"] for x in self.api.spec["spec_names"].values()]
+        self.assertEqual(len(adlar), len(set(adlar)))                         # aynı ad ikinci üründe yeniden açılmaz
+        v18 = [k for k, x in self.api.spec["spec_values"].items() if x["name"] == "18,0 V"]
+        self.assertEqual(len(v18), 1)
+        self.assertEqual({p for p, d in self.api.bag.items() if v18[0] in d}, set(pid.values()))
+        for p in pid.values():                                                # başka hiçbir alan değişmedi
+            self.assertEqual(self.api.urunler[p], once[p])
+        self.assertEqual(app.DBI.q("SELECT COUNT(*) n FROM olay WHERE tur='ozellik'", one=True)["n"], 2)
+        self.assertEqual(app.WRITE_ROUTES["/api/ozellik/yaz"], "urun_ekle")
+        self.assertNotIn("/api/ozellik/kaldir", app.WRITE_ROUTES)
+
+    def test_var_olan_grup_ve_ad_kullanilir(self):
+        self.ekle("06019R2100")
+        self.api.spec["spec_groups"][10] = {"id": 10, "name": "elektrikli el aletleri"}
+        self.api.spec["spec_names"][11] = {"id": 11, "name": "Akü Gerilimi", "specGroup": {"id": 10}}
+        self.api.spec["spec_values"][12] = {"id": 12, "name": "18,0 V", "specName": {"id": 11}}
+        app.oz_hazirla_bir("06019R2100")
+        durum, msg = app.oz_yaz_bir("06019R2100", app._OzSozluk(app.oz_grup_adi()))
+        self.assertEqual(durum, "yazildi", msg)
+        self.assertEqual(len(self.api.spec["spec_groups"]), 1)
+        self.assertIn(12, self.api.bag[self.ozellik("06019R2100")["pid"]])
+
+    def test_yalnizca_seovisinin_ekledigi_urune_yazar(self):
+        pid = self.ekle("06019R2100")["06019R2100"]
+        app.oz_hazirla_bir("06019R2100")
+        self.api.urunler[pid]["sku"] = "BASKA"                                # panelde değiştirildi
+        sozluk = app._OzSozluk(app.oz_grup_adi())
+        yazma = len(self.api.yazmalar())
+        self.assertEqual(app.oz_yaz_bir("06019R2100", sozluk)[0], "hata")
+        self.assertEqual(len(self.api.yazmalar()), yazma)
+        self.assertNotIn(pid, self.api.bag)
+
+    def test_korunan_alan_degisirse_eski_haline_yazilir_ve_durur(self):
+        pid = self.ekle("06019R2100", "06019R2101")
+        app.oz_hazirla_bir("06019R2100")
+        app.oz_hazirla_bir("06019R2101")
+        fiyat = self.api.urunler[pid["06019R2100"]]["price1"]
+        self.api.ozellik_fiyat_boz = True
+        app.OZIS.running = True
+        app.OZIS._run("yaz", ["06019R2100", "06019R2101"])
+        self.assertEqual(self.api.urunler[pid["06019R2100"]]["price1"], fiyat)
+        self.assertEqual(self.ozellik("06019R2100")["durum"], "hata")
+        self.assertIn("price1", self.ozellik("06019R2100")["mesaj"])
+        self.assertEqual(self.ozellik("06019R2101")["durum"], "hazir")       # ikinci ürüne geçilmedi
+
+    def test_kaldirma_geri_almadir(self):
+        pid = self.ekle("06019R2100")["06019R2100"]
+        app.oz_hazirla_bir("06019R2100")
+        app.oz_yaz_bir("06019R2100", app._OzSozluk(app.oz_grup_adi()))
+        self.assertIn(pid, self.api.bag)
+        self.assertEqual(app.oz_kaldir("06019R2100")[0], "kaldirildi")
+        self.assertNotIn(pid, self.api.bag)
+        self.assertEqual(self.ozellik("06019R2100")["durum"], "kaldirildi")
+        self.assertEqual(app.oz_kaldir("06019R2100")[0], "hata")              # yazılmamış ürün
+
+    def test_ideasoft_kaldirmayi_reddederse_bildirilir(self):
+        self.ekle("06019R2100")
+        app.oz_hazirla_bir("06019R2100")
+        app.oz_yaz_bir("06019R2100", app._OzSozluk(app.oz_grup_adi()))
+        self.api.kaldirma_reddet = True
+        durum, msg = app.oz_kaldir("06019R2100")
+        self.assertEqual(durum, "hata")
+        self.assertIn("panelde", msg)
+        self.assertEqual(self.ozellik("06019R2100")["durum"], "yazildi")
 
 
 if __name__ == "__main__":

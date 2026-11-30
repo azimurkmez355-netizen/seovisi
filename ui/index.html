@@ -686,6 +686,13 @@ body.bl-on main{max-width:1560px}
 .ue-imgs img{width:112px;height:112px;object-fit:contain;background:#fff;border:1px solid var(--line);border-radius:var(--r-s);flex:none}
 .ue-kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 12px;font-size:13.5px;margin:4px 0 10px}
 .ue-kv b{color:var(--ink3);font-weight:600}
+.ue-st.yazildi{background:var(--ok-soft);color:#14683c;border-color:#bfe5cf}
+.ue-st.kaldirildi{background:var(--warn-soft);color:#6d4d00;border-color:#f1dca0}
+#uo-rows tr[data-sku]{cursor:pointer}
+#uo-rows tr.uo-det td{background:var(--surface2);cursor:default}
+.uo-cips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.uo-cips span{font-size:12.5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:3px 9px}
+.uo-cips b{color:var(--ink3);font-weight:600;margin-right:4px}
 .ue-uyari{color:#6d4d00;font-size:13px;margin:4px 0}
 @media (max-width:900px){.ue-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -986,6 +993,22 @@ body.bl-on main{max-width:1560px}
   <div class="tablewrap"><table>
     <thead><tr><th style="width:30px"><input type="checkbox" id="ue-hepsi" aria-label="Hazır ürünlerin hepsini seç"></th><th>Ürün</th><th>Fiyat</th><th>SEO</th><th>Durum</th></tr></thead>
     <tbody id="ue-rows"></tbody>
+  </table></div>
+
+  <h2 style="margin-top:28px">4. Ürün özellikleri (filtreler)</h2>
+  <p class="lede" style="margin-top:0">Eklenen ürünlere Ideasoft'un "Ürün Özellikleri" yazılır: kategori sayfasında soldaki filtreler (voltaj, akü, güç, disk çapı…) ve ürün sayfasındaki özellik tablosu bunlardan oluşur. Bilgiler üreticinin ürün sayfasındaki teknik verilerden alınır; hazırlarken mağazaya hiçbir şey yazılmaz. Yalnızca seovisi'nin eklediği ürünlere yazılır ve her ürünün özelliklerini buradan kaldırabilirsiniz.</p>
+  <div class="meta" id="uo-meta"></div>
+  <div class="tools" style="align-items:center">
+    <label class="muted" for="uo-grup" style="font-size:13px">Özellik grubu</label>
+    <input id="uo-grup" style="max-width:220px" placeholder="Elektrikli El Aletleri">
+    <button class="btn ghost sm" id="uo-gkaydet">Kaydet</button>
+    <button class="btn" id="uo-hazirla">Özellikleri hazırla</button>
+    <button class="btn go sm" id="uo-yaz" disabled>Hazırların hepsini yaz</button>
+    <button class="btn ghost sm" id="uo-dur" hidden>Durdur</button>
+  </div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Ürün</th><th>Özellik</th><th>Durum</th></tr></thead>
+    <tbody id="uo-rows"></tbody>
   </table></div>
 </section>
 
@@ -1413,7 +1436,7 @@ function show(v){
   if(v==='kategori'){ cTick(); cRows(); }
   if(v==='otopilot') aTick();
   if(v==='eknot') ekTick(true);
-  if(v==='urunekle') ueTick(true);
+  if(v==='urunekle'){ ueTick(true); uoTick(); }
   document.body.classList.toggle('bl-on', v==='blog');
   if(v==='blog') blTick(true);
   if(v==='uyari'){ uSeg(); uRows(); }
@@ -2847,6 +2870,53 @@ $('#ue-hazirla').onclick = async () => {
 $('#ue-dur').onclick = async () => { await post('/api/urun_ekle/durdur'); ueTick(); };
 $('#ue-hepsi').onchange = () => { (UEK.satirlar || []).filter(x => x.durum === 'hazir').forEach(x => $('#ue-hepsi').checked ? ueSecili.add(x.sku) : ueSecili.delete(x.sku)); ueTick(); };
 setInterval(() => { if(document.querySelector('#v-urunekle.on') && UEK && UEK.running) ueTick(); }, 2000);
+
+/* ---------------- ürün özellikleri (filtreler) */
+let UOZ = null, uoAcik = '', uoGrupDolu = false;
+const UO_DURUM = {bekliyor: 'Hazırlanmadı', hazir: 'Hazır', yazildi: 'Yazıldı', hata: 'Hata', kaldirildi: 'Kaldırıldı'};
+async function uoTick(){
+  const r = await api('/api/ozellik');
+  if(!r.satirlar) return;
+  UOZ = r;
+  if(!uoGrupDolu){ $('#uo-grup').value = r.grup; uoGrupDolu = true; }
+  const s = r.sayi || {};
+  $('#uo-meta').innerHTML = Object.entries(UO_DURUM).filter(([k]) => s[k]).map(([k, t]) => `<span>${t}: <b>${nf(s[k])}</b></span>`).join('')
+    + (r.running ? `<span><b>${r.kind === 'hazirla' ? 'Hazırlanıyor' : 'Yazılıyor'} ${nf(r.done)} / ${nf(r.todo)}</b></span>` : r.son ? `<span>Son: <b>${esc(r.son)}</b></span>` : '');
+  $('#uo-dur').hidden = !r.running;
+  $('#uo-hazirla').disabled = r.running || !r.satirlar.length;
+  $('#uo-yaz').disabled = r.running || !s.hazir;
+  $('#uo-yaz').textContent = `Hazırların hepsini yaz${s.hazir ? ' (' + nf(s.hazir) + ')' : ''}`;
+  $('#uo-rows').innerHTML = r.satirlar.length ? r.satirlar.map(x => `<tr data-sku="${esc(x.sku)}">
+      <td><b>${esc(x.ad || x.sku)}</b><br><small class="muted">${esc(x.sku)} · ürün no ${x.pid}</small></td>
+      <td>${x.liste.length ? nf(x.liste.length) + ' özellik' : '<span class="muted">—</span>'}</td>
+      <td><span class="ue-st ${esc(x.durum)}">${UO_DURUM[x.durum] || esc(x.durum)}</span><br><small class="muted">${esc(x.mesaj || '')}</small></td></tr>`
+      + (uoAcik === x.sku ? `<tr class="uo-det"><td colspan="3">${x.liste.length
+        ? `<div class="uo-cips">${x.liste.map(([a, d]) => `<span><b>${esc(a)}</b>${esc(d)}</span>`).join('')}</div>` : '<p class="muted">Henüz hazırlanmadı.</p>'}
+        <div class="acts" style="margin:0">${x.durum === 'hazir' ? '<button class="btn go sm" id="uo-tek">Bu ürüne yaz</button>' : ''}
+        ${x.durum === 'yazildi' ? '<button class="btn ghost sm" id="uo-kaldir">Özellikleri kaldır (geri al)</button>' : ''}</div></td></tr>` : '')).join('')
+    : '<tr><td colspan="3" class="muted">Henüz seovisi ile eklenmiş ürün yok.</td></tr>';
+  $('#uo-rows').querySelectorAll('tr[data-sku]').forEach(tr => tr.onclick = () => { uoAcik = uoAcik === tr.dataset.sku ? '' : tr.dataset.sku; uoTick(); });
+  const tek = $('#uo-tek'); if(tek) tek.onclick = () => uoYaz([uoAcik]);
+  const k = $('#uo-kaldir'); if(k) k.onclick = async () => {
+    if(!await ask('Bu ürünün özellikleri kaldırılır; ürün kategori filtrelerinde görünmez. Ürünün başka hiçbir bilgisi değişmez.', {title: 'Özellikler kaldırılsın mı?', ok: 'Kaldır'})) return;
+    k.disabled = true; const r2 = await post('/api/ozellik/kaldir', {sku: uoAcik}); if(r2.msg) toast(r2.msg); uoTick();
+  };
+}
+async function uoYaz(skus){
+  const n = skus ? skus.length : (UOZ.sayi.hazir || 0);
+  if(!await ask(`${nf(n)} ürüne özellikler yazılacak (“${UOZ.grup}” grubunda; mağazada olmayan özellik ve değerler açılır). `
+      + 'Yazmadan önce ürün yeniden okunur, sonra fiyat, stok ve ad gibi alanlar karşılaştırılır; değişen olursa ürün eski hâline yazılır ve işlem durur. Ürünün daha önce elle girilmiş özellikleri varsa bunların yerine geçer.',
+      {title: 'Özellikler yazılsın mı?', ok: 'Yaz', go: true})) return;
+  const r = await post('/api/ozellik/yaz', skus ? {skus} : {}); if(r.msg) toast(r.msg); uoTick();
+}
+$('#uo-hazirla').onclick = async () => {
+  if(!await ask('Eklenen her ürün için üreticinin sayfası yeniden okunur ve özellikler hazırlanır. Mağazaya hiçbir şey yazılmaz.', {title: 'Özellikler hazırlansın mı?', ok: 'Hazırla'})) return;
+  const r = await post('/api/ozellik/hazirla', {}); if(r.msg) toast(r.msg); uoTick();
+};
+$('#uo-yaz').onclick = () => uoYaz(null);
+$('#uo-dur').onclick = async () => { await post('/api/ozellik/durdur'); uoTick(); };
+$('#uo-gkaydet').onclick = async () => { const r = await post('/api/ozellik/ayar', {grup: $('#uo-grup').value}); if(r.ok){ $('#uo-grup').value = r.grup; toast('Özellik grubu kaydedildi.'); } };
+setInterval(() => { if(document.querySelector('#v-urunekle.on') && UOZ && UOZ.running) uoTick(); }, 2000);
 
 
 /* ---------------- blog düzenle: yazı masası */

@@ -257,6 +257,56 @@ class Ideasoft(Platform):
         return self.call("POST", "product_images", body={"product": {"id": pid}, "filename": ad, "extension": uzanti,
                                                         "sortOrder": sira, "attachment": veri})
 
+    # ---- ürün özellikleri (filtre bloğu): grup > ad (spec_names) > değer (spec_values). Bir ürünün tek grubu olur.
+    # Ürüne yazma PUT products ile: "specGroup": {"id", "specNames": [{"id", "specValues": [{"id"}]}]} (2026-11-29'da
+    # Ustapazar'daki pasif test ürününde denendi). GET products/<id> özellikleri vermez; bağ ?specValue= ile okunur.
+    def _hepsi(self, res, params):
+        out, sayfa = [], 1
+        while True:
+            parca = self.call("GET", res, dict(params, limit=100, page=sayfa)) or []
+            out += parca
+            if len(parca) < 100 or sayfa >= 50:
+                return out
+            sayfa += 1
+
+    def ozellik_gruplari(self):
+        return self._hepsi("spec_groups", {})
+
+    def ozellik_grubu_ekle(self, ad):
+        return self.call("POST", "spec_groups", body={"name": ad, "sortOrder": 999, "status": 1}) or {}
+
+    def ozellik_adlari(self, grup_id):
+        return [x for x in self._hepsi("spec_names", {"specGroup": grup_id})
+                if ((x.get("specGroup") or {}).get("id") in (None, grup_id))]
+
+    def ozellik_adi_ekle(self, grup_id, ad, sira=999):
+        return self.call("POST", "spec_names", body={"name": ad, "choiceType": "singular", "sortOrder": sira, "status": 1,
+                                                     "specGroup": {"id": grup_id}}) or {}
+
+    def ozellik_degerleri(self, ad_id):
+        return [x for x in self._hepsi("spec_values", {"specName": ad_id})
+                if ((x.get("specName") or {}).get("id") in (None, ad_id))]
+
+    def ozellik_degeri_ekle(self, grup_id, ad_id, deger, sira=999):
+        return self.call("POST", "spec_values", body={"name": deger, "sortOrder": sira, "status": 1,
+                                                      "specName": {"id": ad_id}, "specGroup": {"id": grup_id}}) or {}
+
+    def urun_ozellik_yaz(self, pid, prod, grup_id, eslesme):
+        """Ürünün özelliklerini yazar (öncekilerin yerine geçer). eslesme: [(ad_id, [değer_id])]. Dönüş: Ideasoft yanıtı."""
+        kayit = self.yazilacak(prod)
+        kayit["specGroup"] = {"id": grup_id, "specNames": [{"id": a, "specValues": [{"id": v} for v in d]}
+                                                            for a, d in eslesme]}
+        return self.urun_yaz(pid, kayit)
+
+    def urun_ozellik_kaldir(self, pid, prod):
+        kayit = self.yazilacak(prod)
+        kayit["specGroup"] = None
+        return self.urun_yaz(pid, kayit)
+
+    def ozellikli_urunler(self, deger_id):
+        """Bu özellik değerine bağlı ürünlerin numaraları."""
+        return {x.get("id") for x in self._hepsi("products", {"specValue": deger_id})}
+
     def urun_geri_yaz(self, pid, prod):
         """Ürünü yazmadan önceki kaydıyla geri yazar (korunan alan değiştiyse)."""
         return self.urun_yaz(pid, {k: v for k, v in prod.items() if k not in self.READONLY})

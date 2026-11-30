@@ -54,6 +54,7 @@ import blog as BL  # noqa: E402
 import kalite as KA  # noqa: E402
 import kelime as KE  # noqa: E402
 import urun_ekle as UE  # noqa: E402
+import ozellik as OZ  # noqa: E402
 import platformlar as PL  # noqa: E402
 from platformlar import ApiError, store_host  # noqa: E402,F401
 from platformlar.ideasoft import Ideasoft  # noqa: E402
@@ -4594,6 +4595,237 @@ class UrunEkle:
 UEKLE = _Ref("uekle")
 
 
+# ============================================================ ürün özellikleri (filtreler)
+#
+# seovisi'nin eklediği ürünlere (yeniurun, durum eklendi) Ideasoft "Ürün Özellikleri": kategori sayfasındaki filtre bloğu
+# ve ürün sayfasındaki özellik tablosu. Hazırlama üreticinin sayfasını okur, mağazaya yazmaz; yazma kullanıcı onayıyla.
+# Bir ürünün tek özellik grubu olur (ayar ozellik_grup; yoksa açılır); eksik ad ve değerler grubun altında açılır.
+# Yazma ürünün önceki özelliklerinin yerine geçer (Ideasoft ürünün mevcut özelliklerini vermiyor); bu yüzden yalnızca
+# seovisi'nin açtığı ürünlere yazılır. Yazmadan sonra korunan alanlar karşılaştırılır, bağ ?specValue= ile doğrulanır.
+
+OZ_GRUP_VARSAYILAN = "Elektrikli El Aletleri"
+
+
+def oz_grup_adi():
+    return re.sub(r"\s+", " ", str(CFG.get("ozellik_grup") or "")).strip()[:80] or OZ_GRUP_VARSAYILAN
+
+
+def oz_hazirla_bir(sku):
+    """Eklenen ürünün özelliklerini üreticinin sayfasından hazırlar; mağazaya yazmaz. Dönüş: durum."""
+    row = DBI.q("SELECT * FROM yeniurun WHERE sku=?", (sku,), one=True)
+    if not row or row["durum"] != "eklendi" or not row["pid"]:
+        return "atla"
+    u, ure, uyar = json.loads(row["veri"]), {}, ""
+    if u.get("sayfa"):
+        try:
+            ure = UE.uretici_oku(UE_GETIR(u["sayfa"], UE_SAYFA_MAX).decode("utf-8", "replace"), sku)
+        except (urllib.error.URLError, socket.timeout, ConnectionError, ValueError) as e:
+            uyar = f"Üretici sayfası okunamadı ({str(e)[:80]}). "
+    liste = OZ.cikar(u, ure)
+    eski = DBI.q("SELECT liste, durum FROM ozellik WHERE sku=?", (sku,), one=True)
+    if not ure.get("teknik"):
+        durum, msg = "hata", uyar + "Üreticinin sayfasında teknik veri bulunamadı; özellik hazırlanmadı."
+    elif eski and eski["durum"] == "yazildi" and json.loads(eski["liste"] or "[]") == [list(x) for x in liste]:
+        durum, msg = "yazildi", "Özellikler zaten yazıldı; değişiklik yok."
+    else:
+        durum, msg = "hazir", uyar + f"{len(liste)} özellik hazır; kontrol edip yazın."
+    DBI.x("""INSERT INTO ozellik(sku, pid, liste, durum, mesaj) VALUES (?,?,?,?,?)
+             ON CONFLICT(sku) DO UPDATE SET pid=excluded.pid, liste=excluded.liste, durum=excluded.durum, mesaj=excluded.mesaj""",
+          (sku, row["pid"], json.dumps(liste, ensure_ascii=False), durum, msg))
+    return durum
+
+
+class _OzSozluk:
+    """Mağazadaki özellik grubu, adları ve değerleri; eksik olanları açar (bir yazma işi boyunca bellekte)."""
+
+    def __init__(self, grup_adi):
+        g = next((x for x in API.ozellik_gruplari() if OZ.anahtar(x.get("name")) == OZ.anahtar(grup_adi)), None)
+        if not g:
+            g = API.ozellik_grubu_ekle(grup_adi)
+            log(f"Ürün özellik grubu açıldı: {grup_adi}.", "ok")
+        self.grup = _ref_id(g.get("id"))
+        if not self.grup:
+            raise ApiError(0, f"Özellik grubu açılamadı: {json.dumps(g, ensure_ascii=False)[:200]}")
+        self.adlar = {OZ.anahtar(x.get("name")): _ref_id(x.get("id")) for x in API.ozellik_adlari(self.grup)}
+        self.degerler = {}
+
+    def ad(self, ad):
+        k = OZ.anahtar(ad)
+        if k not in self.adlar:
+            r = API.ozellik_adi_ekle(self.grup, ad)
+            self.adlar[k] = _ref_id(r.get("id"))
+            if not self.adlar[k]:
+                raise ApiError(0, f"“{ad}” özelliği açılamadı: {json.dumps(r, ensure_ascii=False)[:200]}")
+        return self.adlar[k]
+
+    def deger(self, ad_id, deger):
+        if ad_id not in self.degerler:
+            self.degerler[ad_id] = {OZ.anahtar(x.get("name")): _ref_id(x.get("id")) for x in API.ozellik_degerleri(ad_id)}
+        d, k = self.degerler[ad_id], OZ.anahtar(deger)
+        if k not in d:
+            r = API.ozellik_degeri_ekle(self.grup, ad_id, deger)
+            d[k] = _ref_id(r.get("id"))
+            if not d[k]:
+                raise ApiError(0, f"“{deger}” değeri açılamadı: {json.dumps(r, ensure_ascii=False)[:200]}")
+        return d[k]
+
+
+def oz_yaz_bir(sku, sozluk):
+    """Hazırlanan özellikleri ürüne yazar. Dönüş: (durum, mesaj); 'koruma': toplu iş durmalı."""
+    row = DBI.q("SELECT * FROM ozellik WHERE sku=?", (sku,), one=True)
+    if not row or row["durum"] != "hazir":
+        return "hata", "Özellikler yazılmaya hazır değil (önce hazırlayın)."
+    engel = yazma_engeli("urun_ekle")
+    if engel:
+        return "hata", engel
+    ue = DBI.q("SELECT durum, pid FROM yeniurun WHERE sku=?", (sku,), one=True)
+    pid = row["pid"]
+    if not ue or ue["durum"] != "eklendi" or ue["pid"] != pid:
+        return "hata", "Yalnızca seovisi'nin eklediği ürünlere yazılır."
+    prod = API.get_product(pid)
+    if (prod.get("sku") or "").strip().upper() != sku.upper():
+        msg = f"Ürün no {pid} artık bu stok kodunda değil; dokunulmadı."
+        DBI.x("UPDATE ozellik SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+        return "hata", msg
+    liste = [tuple(x) for x in json.loads(row["liste"] or "[]")]
+    if not liste:
+        return "hata", "Yazılacak özellik yok."
+    eslesme = []
+    for ad, deger in liste:
+        a = sozluk.ad(ad)
+        eslesme.append((a, [sozluk.deger(a, deger)]))
+    fp = Ideasoft.fingerprint(prod)
+    API.urun_ozellik_yaz(pid, prod, sozluk.grup, eslesme)
+    after = API.get_product(pid)
+    fark = [k for k, v in fp.items() if k != "images" and Ideasoft.fingerprint(after).get(k) != v]
+    if fark:
+        try:
+            API.urun_geri_yaz(pid, prod)
+        except ApiError:
+            pass
+        msg = f"Özellik yazılırken korunan alanlar değişti ({', '.join(fark)}); ürün eski hâline yazıldı, işlem durdu."
+        DBI.x("UPDATE ozellik SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+        log(f"Özellik {sku}: {msg}", "err")
+        return "koruma", msg
+    if pid not in API.ozellikli_urunler(eslesme[0][1][0]):
+        msg = "Ideasoft özellikleri kaydetmedi."
+        DBI.x("UPDATE ozellik SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+        return "hata", msg
+    msg = f"{len(liste)} özellik yazıldı."
+    DBI.x("UPDATE ozellik SET durum='yazildi', mesaj=?, grup=?, yazilan=?, zaman=? WHERE sku=?",
+          (msg, sozluk.grup, json.dumps(eslesme), datetime.now().strftime("%Y-%m-%d %H:%M"), sku))
+    olay("ozellik", pid)
+    log(f"Ürün özellikleri yazıldı: {sku} (no {pid}), {len(liste)} özellik.", "ok")
+    return "yazildi", msg
+
+
+def oz_kaldir(sku):
+    """Geri alma: seovisi'nin yazdığı özellikleri üründen kaldırır. Dönüş: (durum, mesaj)."""
+    row = DBI.q("SELECT * FROM ozellik WHERE sku=?", (sku,), one=True)
+    if not row or row["durum"] != "yazildi":
+        return "hata", "Bu ürüne seovisi özellik yazmamış."
+    pid = row["pid"]
+    prod = API.get_product(pid)
+    if (prod.get("sku") or "").strip().upper() != sku.upper():
+        return "hata", f"Ürün no {pid} artık bu stok kodunda değil; dokunulmadı."
+    fp = Ideasoft.fingerprint(prod)
+    try:
+        API.urun_ozellik_kaldir(pid, prod)
+    except ApiError as e:
+        return "hata", f"Ideasoft özellikleri kaldırmadı ({str(e)[:120]}); panelde ürünün “Ürün Özellikleri” bölümünden kaldırın."
+    after = API.get_product(pid)
+    if any(k != "images" and Ideasoft.fingerprint(after).get(k) != v for k, v in fp.items()):
+        try:
+            API.urun_geri_yaz(pid, prod)
+        except ApiError:
+            pass
+        return "hata", "Kaldırırken başka alanlar değişti; ürün eski hâline yazıldı."
+    ilk = (json.loads(row["yazilan"] or "[]") or [[0, [0]]])[0][1][0]
+    if ilk and pid in API.ozellikli_urunler(ilk):
+        return "hata", "Ideasoft özellikleri kaldırmadı; panelde ürünün “Ürün Özellikleri” bölümünden kaldırın."
+    DBI.x("UPDATE ozellik SET durum='kaldirildi', mesaj=? WHERE sku=?",
+          ("Özellikler kaldırıldı. Yeniden yazmak için hazırlayın.", sku))
+    olay("geri", pid)
+    log(f"Ürün özellikleri kaldırıldı: {sku} (no {pid}).", "ok")
+    return "kaldirildi", "Özellikler kaldırıldı."
+
+
+class OzellikIsi:
+    """Ürün özellikleri işleri: hazırlama (mağazaya yazmaz) ve onaylı yazma (sırayla)."""
+
+    def __init__(self):
+        DBI.x("""CREATE TABLE IF NOT EXISTS ozellik(sku TEXT PRIMARY KEY, pid INTEGER, liste TEXT, durum TEXT, mesaj TEXT,
+                 grup INTEGER, yazilan TEXT, zaman TEXT)""")
+        self.running, self.kind, self.done, self.todo, self.stop_flag, self.son = False, "", 0, 0, False, ""
+
+    def start(self, kind, skus=None):
+        if self.running or UEKLE.running:
+            return "Başka bir ürün işi sürüyor."
+        if kind == "hazirla":
+            rows = [r["sku"] for r in DBI.q("SELECT sku FROM yeniurun WHERE durum='eklendi' AND pid IS NOT NULL ORDER BY sira")]
+        else:
+            rows = [r["sku"] for r in DBI.q("SELECT o.sku FROM ozellik o JOIN yeniurun y ON y.sku=o.sku "
+                                            "WHERE o.durum='hazir' ORDER BY y.sira")]
+        if skus:
+            rows = [x for x in rows if x in set(skus)]
+        if not rows:
+            return "İşlenecek ürün yok."
+        if kind == "yaz":
+            engel = yazma_engeli("urun_ekle")
+            if engel:
+                return engel
+        self.running, self.kind, self.done, self.todo, self.stop_flag, self.son = True, kind, 0, len(rows), False, ""
+        spawn(self._run, kind, rows)
+        return f"{len(rows)} ürün" + (" hazırlanıyor (mağazaya yazılmaz)." if kind == "hazirla" else "e özellik yazılıyor.")
+
+    def stop(self):
+        self.stop_flag = True
+
+    def _run(self, kind, skus):
+        sozluk = None
+        try:
+            for sku in skus:
+                if self.stop_flag:
+                    break
+                try:
+                    if kind == "hazirla":
+                        oz_hazirla_bir(sku)
+                    else:
+                        sozluk = sozluk or _OzSozluk(oz_grup_adi())
+                        durum, self.son = oz_yaz_bir(sku, sozluk)
+                        if durum == "koruma":
+                            self.stop_flag = True
+                except Exception as e:  # noqa: BLE001
+                    msg = f"Hata: {str(e)[:200]}"
+                    DBI.x("UPDATE ozellik SET durum='hata', mesaj=? WHERE sku=?", (msg, sku))
+                    self.son = msg
+                    log(f"Ürün özelliği {sku}: {e}", "err")
+                    if kind == "yaz":
+                        self.stop_flag = True
+                self.done += 1
+        finally:
+            log(f"Ürün özellikleri {'hazırlama' if kind == 'hazirla' else 'yazma'} "
+                f"{'durduruldu' if self.stop_flag and self.done < self.todo else 'bitti'}: {self.done}/{self.todo}.", "ok")
+            self.running = False
+
+    def durum(self):
+        oz = {r["sku"]: r for r in DBI.q("SELECT * FROM ozellik")}
+        satirlar, sayi = [], Counter()
+        for r in DBI.q("SELECT sku, veri, plan, pid FROM yeniurun WHERE durum='eklendi' AND pid IS NOT NULL ORDER BY sira"):
+            o = oz.get(r["sku"])
+            d = o["durum"] if o else "bekliyor"
+            sayi[d] += 1
+            plan = json.loads(r["plan"]) if r["plan"] else {}
+            satirlar.append({"sku": r["sku"], "pid": r["pid"], "ad": plan.get("ad") or json.loads(r["veri"]).get("ad"),
+                             "durum": d, "mesaj": o["mesaj"] if o else "", "zaman": o["zaman"] if o else "",
+                             "liste": json.loads(o["liste"] or "[]") if o else []})
+        return {"running": self.running, "kind": self.kind, "done": self.done, "todo": self.todo, "son": self.son,
+                "sayi": dict(sayi), "satirlar": satirlar, "grup": oz_grup_adi()}
+
+
+OZIS = _Ref("ozellik")
+
+
 # ============================================================ uygulama kaldırılınca veri silme
 #
 # Mağaza uygulamayı kaldırınca (Ideasoft erişim anahtarını reddeder ya da ileride kaldırma bildirimi gelir) "kaldırıldı"
@@ -4702,6 +4934,7 @@ class Tenant:
             self.blog = BlogYazari()
             self.rapor = Raporlar()
             self.uekle = UrunEkle()
+            self.ozellik = OzellikIsi()
         finally:
             _cur.t = prev
 
@@ -4764,6 +4997,7 @@ WRITE_ROUTES = {
     "/api/eknot/yaz": "ek_not",                    # notu kaldırmak (/api/eknot/kaldir, geri_al) geri almadır, listede yok
     "/api/blog/gonder": "blog", "/api/blog/kategori_ekle": "blog",   # yayından kaldırmak (/api/blog/kaldir) geri almadır
     "/api/blog/oto/simdi": "blog",                 # zamanlanmış yayın da blog_oto_engel ile aynı izni denetler
+    "/api/ozellik/yaz": "urun_ekle",               # özellikleri kaldırmak (/api/ozellik/kaldir) geri almadır
     "/api/urun_ekle/ekle": "urun_ekle",            # her ürün eklenmeden önce ue_ekle_bir de denetler; pasife almak geri almadır
 }
 
@@ -5507,6 +5741,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, OTO.state())
         if p == "/api/urun_ekle":
             return self._send(200, dict(UEKLE.durum(), kategoriler=ue_kategoriler()))
+        if p == "/api/ozellik":
+            return self._send(200, OZIS.durum())
         if p == "/api/urun_ekle/urun":
             r = DBI.q("SELECT plan FROM yeniurun WHERE sku=?", (q.get("sku") or "",), one=True)
             return self._send(200, {"plan": json.loads(r["plan"])} if r and r["plan"] else {"error": "Önizleme yok."})
@@ -5834,6 +6070,19 @@ class H(BaseHTTPRequestHandler):
             skus = [str(s) for s in (self._json().get("skus") or [])][:1000]
             msg = UEKLE.start("hazirla" if p.endswith("hazirla") else "ekle", skus or None)
             return self._send(200, {"msg": msg})
+        if p in ("/api/ozellik/hazirla", "/api/ozellik/yaz"):
+            d = self._json()
+            return self._send(200, {"ok": True, "msg": OZIS.start(p.rsplit("/", 1)[1], d.get("skus"))})
+        if p == "/api/ozellik/durdur":
+            OZIS.stop()
+            return self._send(200, {"ok": True})
+        if p == "/api/ozellik/kaldir":     # geri alma: abonelikten bağımsız
+            durum, msg = oz_kaldir(str(self._json().get("sku") or ""))
+            return self._send(200, {"ok": durum == "kaldirildi", "msg": msg})
+        if p == "/api/ozellik/ayar":
+            grup = re.sub(r"\s+", " ", str(self._json().get("grup") or "")).strip()[:80]
+            CFG.update(ozellik_grup=grup)
+            return self._send(200, {"ok": True, "grup": oz_grup_adi()})
         if p == "/api/urun_ekle/durdur":
             UEKLE.stop()
             return self._send(200, {"msg": "Durduruluyor; o anki ürün bitince durur."})

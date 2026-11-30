@@ -123,6 +123,8 @@ Süreler tahminidir; tek geliştirici ve tam zamanlı çalışma varsayılmışt
 10. API hız sınırları nedir: mağaza başına mı, uygulama başına mı?
 11. Şu kaynaklar API'de var mı: URL yönlendirme (301), markalar, siparişler, ürün yorumları, görsel alt metni?
 12. Ürün ve kategori SEO puanını (panelde görünen yüzdeyi) API'den okuyabilir miyiz?
+12a. Ürün özellik değerini (spec_values) bir ürüne API ile nasıl bağlarız? Belgede yalnızca ürünün `specGroup` alanı var;
+     ürün başına değer yazan yol görünmüyor. Toplu ürün yükleme dosyasında (Excel) özellik sütunları var mı?
 
 **D. Süreç**
 
@@ -197,6 +199,27 @@ Programın geri kalanı yalnızca kapıyla konuşur. Ideasoft'un cevabı ne olur
 - [x] (K) Excel'den ürün ekleme ("Ürün ekle" sayfası; önizleme, onaylı ekleme, pasife alarak geri alma; 2026-11-30)
   - [ ] (S) Gerçek mağazada ilk ürünle doğrulama: yeni ürün kaydı ve `product_images` alanları
 - [ ] (K) Özellik doldurma
+  - [x] (K) seovisi'nin eklediği ürünler (Ürün ekle > 4. bölüm): üreticinin teknik verisinden hazırlama, onaylı yazma, kaldırma
+    (2026-12-01). İlk yazma gerçek mağazada doğrulanacak; Ideasoft uygulamasında spec izinleri gerekir.
+  - [ ] (K) Var olan ürünler: açıklamadaki teknik listeden çıkarma, adları birleştirme (akü gerilimi / akü voltajı)
+  - [x] (K) İnceleme (2026-11-29, kopya veriyle): blog yazısı olan 1.567 üründen 1.367'sinin açıklamasında teknik liste var.
+    Aynı bilgi farklı adlarla (akü gerilimi / akü voltajı / voltaj) ve yazımlarla (18 V / 18,0 V) geçiyor; filtre için ad ve
+    değerler tek biçime çevrilmeli. Aday filtreler: çalışma tipi (akülü / kablolu), voltaj, akü kapasitesi, akü dahil mi, güç,
+    disk çapı, motor (kömürsüz), uç girişi (SDS plus / max), lazer rengi, seri (profesyonel / DIY).
+  - [x] (?) Yazma yolu bulundu (2026-11-29, kullanıcının açtığı pasif test ürünü 7632 SEOVISI-TEST üzerinde):
+    `PUT products/<id>` gövdesine `"specGroup": {"id": G, "specNames": [{"id": N, "specValues": [{"id": V}]}]}`.
+    Yanıt specGroup'u döndürür; `GET products/<id>` döndürmez (bağ `GET products?specValue=V` ile okunur). specGroup'suz
+    normal yazma (SEO gönderimi) bağı silmez. Bir ürünün tek özellik grubu olur; gönderilen liste muhtemelen öncekinin yerine geçer
+    (ürünün mevcut özellikleri yazmadan önce okunup birleştirilmeli). Korunan alanlar değişmedi.
+  - [ ] (?) Ideasoft API: `spec_groups`, `spec_names`, `spec_values` var (izinler `spec_read`, `spec_create`, `spec_update`);
+    değeri ürüne bağlayan yol belgede yok (12a. soru). Olmazsa Ideasoft'un toplu ürün yükleme dosyası hazırlanır.
+    Ustapazar'da denendi (2026-11-29, yalnızca okuma): panelden 7631'e Voltaj 18 V girildi; `GET products/7631` özellik alanı
+    vermiyor, `GET products?specValue=1` ürünü buluyor (bağ okunabiliyor). products/<id>/specs, product_to_spec_values,
+    spec_to_products gibi yollar 404. Yazma yolu ancak test mağazasında ya da Ideasoft'un cevabıyla denenebilir.
+    Panelde toplu özellik yazma aracı yok: Idea Output yalnızca dışa verir (specs alanı var), Çoklu Güncelleme gösterim,
+    Ürün Tabanlı Güncelleme fiyat / stok tablosu.
+  - [x] (?) Mağaza paketi: Ideasoft "Akıllı Ürün Filtreleme" yalnızca Master ve Master+ paketlerinde (Katalog > Filtreler).
+    Ustapazar'da var ve filtre bloğu açık (2026-11-29). Satışta paketi uygun olmayan mağazaya özellik doldurma gösterilmemeli.
 - [x] (K) Kırık bağlantı taraması (ana sayfa + site haritası; sayfa, görsel ve dış bağlantılar; robots.txt'ye uyar)
   - [x] (K) Haftalık otomatik tarama (ücretli paketlerde; SEO, kategori, kırık bağlantı)
 - [x] (K) Fiyat ve satılamaz ürün uyarıları (fiyatı 0, hatalı indirim, alış fiyatı altı, kategorisine göre aşırı fiyat; yayında ama stokta yok)
