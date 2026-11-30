@@ -4359,7 +4359,7 @@ def ue_hazirla_bir(row, ornek, kardes):
         return "var"
     ad, kw = UE.ad_ve_kelime(u, a["onek"], kardes.get(u.get("model") or "", 0) > 1)
     tur = UE.tur_adi(u.get("ad"), u.get("model"))
-    kaynak = UE.kaynak_aciklama(u, ure)
+    kaynak = UE.kaynak_aciklama(u, ure, kw)
     method = CFG.get("count_method") or SAFE_METHODS
     urun = {"name": ad, "brand": ornek.get("brand"), "categories": [{"id": 0, "name": tur}]}
     plan = SM.build_machine_seo(urun, kaynak, kw, sku=sku, barcode=u.get("barkod") or "", method=method,

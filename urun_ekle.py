@@ -365,9 +365,68 @@ def ad_ve_kelime(u, onek="", kardes_var=False, kelime_sinir=55):
     return adi, kelime
 
 
-def kaynak_aciklama(u, uretici):
+_AKU_RX = re.compile(r"(\d+)\s*x\s*(?:(?:EXBA|GBA)\s?18\s?V(?:-(\d+)|\s+(\d+(?:[.,]\d)?)\s*Ah)|akü\s*(\d+(?:[.,]\d)?)\s*Ah)", re.I)
+
+
+# kutu içeriğinde yalnızca koduyla geçen parçalar
+_KOD_ADI = {"MH 1": "Mıknatıslı askı (MH 1)", "MS 90": "Ölçüm kabloları (MS 90)"}
+
+
+def ana_urun_satiri(u, kelime=""):
+    """Kutu içeriğindeki ürünün kendisi ('EXSB18V-90 Darbeli Delme Vidalama Makinesi'). Satır hedef kelimeyi içermez
+    (açıklama üreticisi hedef kelimeli maddeleri atar ve yoğunluğu kendisi ayarlar). Akü, şarj cihazı ve setlerde yok."""
+    model = u.get("model") or ""
+    if not model or re.match(r"(?i)set\s", model):
+        return ""
+    tur = tur_adi(u.get("ad"), model)
+    if re.search(r"\bakü\b|akü grubu", ST.tr_lower(tur)):
+        return ""
+    kw = ST.tr_lower(kelime)
+    for aday in (f"{model} {tur}", f"{model} {re.sub(r'(?i)^akülü ', '', tur)}", f"1 Adet {model}"):
+        if not kw or kw not in ST.tr_lower(aday):
+            return aday
+    return ""
+
+
+def kapsam_sade(maddeler, ana="", akusuz=False):
+    """Kutu içeriğinin müşteri için sade hâli: taşıma çantası, ürünün kendisi, '2 Adet 4.0 Ah Akü', şarj cihazı, diğer parçalar.
+    Çanta eklentileri, karton kutu ve parça numaraları atılır. akusuz: akü ve şarj cihazı olmadığı yazılır (solo)."""
+    canta, akuler, sarj, diger = False, [], False, []
+    for x in kapsam_temiz(maddeler):
+        low = ST.tr_lower(x)
+        if re.search(r"eklenti|karton|poster|^solo\b|başlangıç seti|sertifika", low):
+            continue
+        if re.search(r"l-?boxx|çanta|taşıma", low):
+            canta = True
+            continue
+        m = _AKU_RX.search(x)
+        if m:
+            cap = _ah(m.group(2)) if m.group(2) else (m.group(3) or m.group(4)).replace(",", ".")
+            akuler.append(f"{m.group(1)} Adet {cap} Ah Akü")
+            continue
+        m = re.match(r"(?i)^BA\s+(\d+(?:[.,]\d)?)\s*V\s+(\d+(?:[.,]\d)?)\s*Ah", x)     # ölçüm aletlerinin küçük aküsü
+        if m:
+            akuler.append(f"1 Adet {m.group(1).replace(',', '.')}V {m.group(2).replace(',', '.')} Ah Akü")
+            continue
+        if re.search(r"\bgal\b|exal|şarj", low):
+            sarj = True
+            continue
+        x = re.sub(r"\s+Professional\b", "", x).strip()
+        x = _KOD_ADI.get(x, x)
+        if re.fullmatch(r"[A-Z0-9/\-]+", x) and "/" in x:   # yalnızca kod ('EXWS/EXWX18V-15S/PS'): müşteriye bilgi vermez
+            continue
+        x = re.sub(r"\s*\([^()]*ayrı biçimde temin edilebilir[^()]*\)", "", x)   # ayrıca satılan set notu
+        x = re.sub(r"^(\d+)x\s+", r"\1 Adet ", x)
+        diger.append(x[:1].upper() + x[1:])
+    out = (["Taşıma Çantası"] if canta else []) + ([ana] if ana else []) + akuler + (["Şarj Cihazı"] if sarj else []) + diger
+    if akusuz and not akuler:
+        out.append("Akü ve şarj cihazı dahil değildir")
+    return out
+
+
+def kaynak_aciklama(u, uretici, kelime=""):
     """Açıklama üreticisine (seo_machine.build_machine_seo) verilecek kaynak HTML: öne çıkan özellikler, teknik özellikler,
-    paket içeriği. Bilgi yalnızca üreticinin sayfasından ve Excel'den; uydurma değer yok."""
+    paket içeriği (sade hâli, kapsam_sade). Bilgi yalnızca üreticinin sayfasından ve Excel'den; uydurma değer yok."""
     e = lambda s: _html.escape(s, quote=False)   # noqa: E731
     parca = []
     oz = [ozellik_kisa(b, a) for b, a in (uretici or {}).get("ozellik", [])][:6]
@@ -376,13 +435,15 @@ def kaynak_aciklama(u, uretici):
     tek = [(a, d) for a, d in (uretici or {}).get("teknik", []) if len(a) + len(d) < 150][:16]
     if tek:
         parca.append("<h2>Teknik Özellikler</h2><ul>" + "".join(f"<li>{e(a)}: {e(d)}</li>" for a, d in tek) + "</ul>")
-    kap = kapsam_temiz((uretici or {}).get("kapsam") or [])
+    kap = (uretici or {}).get("kapsam") or []
     if not kap:                                      # üretici sayfasında yoksa Excel'deki kapsam
         k = re.sub(r"\(.*?\)", "", u.get("kapsam") or "")
-        kap = [x.strip() for x in re.split(r",|\+", k) if x.strip() and not re.fullmatch(r"(?i)solo|başlangıç seti", x.strip())]
+        kap = [x.strip() for x in re.split(r",|\+", k) if x.strip()]
         m = re.match(r"(?i)set\s+(.+)", u.get("model") or "")
-        if m and not kap:
-            kap = [x.strip() for x in m.group(1).split("+")]
+        if m:
+            kap = [x.strip() for x in m.group(1).split("+")] + kap
+    solo = bool(re.match(r"\s*solo", u.get("kapsam") or "", re.I)) and bool(re.search(r"18V|12V", u.get("model") or ""))
+    kap = kapsam_sade(kap, ana_urun_satiri(u, kelime), akusuz=solo)
     if kap:
         parca.append("<h2>Paket İçeriği</h2><ul>" + "".join(f"<li>{e(x)}</li>" for x in kap[:15]) + "</ul>")
     return "\n".join(parca)

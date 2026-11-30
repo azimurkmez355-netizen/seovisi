@@ -119,12 +119,23 @@ class Uretici(unittest.TestCase):
         h = UE.kaynak_aciklama(u, UE.uretici_oku(URETICI, u["sku"]))
         self.assertIn("<li>Güçlü ve Çok Yönlü: Güçlü kömürsüz motor</li>", h)        # kısa hâli, cümlenin tamamı değil
         self.assertIn("<li>Akü gerilimi: 18,0 V</li>", h)
-        self.assertIn("<li>Yağlama tüpü</li>", h)
         self.assertNotIn("yedek parça", h)
-        # üretici sayfası yoksa kutu içeriği Excel'den
-        h2 = UE.kaynak_aciklama(dict(u, kapsam="Solo, L-BOXX 162"), {})
-        self.assertIn("<li>L-BOXX 162</li>", h2)
+        # kutu içeriği sade: çanta, ürünün kendisi, parçalar; solo üründe akü ve şarj cihazı olmadığı yazılır
+        self.assertIn("<h2>Paket İçeriği</h2><ul><li>Taşıma Çantası</li><li>EXSR18V-90 Akülü Delme Vidalama Makinesi</li>"
+                      "<li>Yağlama tüpü</li><li>Akü ve şarj cihazı dahil değildir</li></ul>", h)
+        # üretici sayfası yoksa kutu içeriği Excel'den; ürün satırı hedef kelimeyi içermez
+        h2 = UE.kaynak_aciklama(dict(u, kapsam="Solo, L-BOXX 162"), {}, "EXSR18V-90 Akülü Delme Vidalama Makinesi")
+        self.assertIn("<li>Taşıma Çantası</li><li>EXSR18V-90 Delme Vidalama Makinesi</li>", h2)
         self.assertNotIn("Solo", h2)
+
+    def test_setin_kutu_icerigi(self):
+        k = UE.kapsam_sade(["L-BOXX 136", "1/1 L-BOXX eklentisi, alet", "2 x EXBA18V-40",
+                            "Hızlı şarj cihazı GAL 18V-40 Professional", "Derinlik mesnedi"],
+                           "EXSB18V-90 Darbeli Delme Vidalama Makinesi")
+        self.assertEqual(k, ["Taşıma Çantası", "EXSB18V-90 Darbeli Delme Vidalama Makinesi", "2 Adet 4.0 Ah Akü",
+                             "Şarj Cihazı", "Derinlik mesnedi"])
+        self.assertEqual(UE.kapsam_sade(["1x GBA 18V 2,0Ah", "Şarj cihazı GAL 18V-20", "MH 1"]),
+                         ["1 Adet 2.0 Ah Akü", "Şarj Cihazı", "Mıknatıslı askı (MH 1)"])
 
 
 class AdVeKelime(unittest.TestCase):
