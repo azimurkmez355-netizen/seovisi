@@ -592,7 +592,8 @@ class UrunOzellik(_UrunTaban):
         self.assertNotIn("Akü Kapasitesi", solo)
         self.assertTrue(solo["Paket"].startswith("Solo"))
         self.assertEqual((sett["Paket"], sett["Akü Kapasitesi"]), ("Akü ve Şarj Cihazlı Set", "4,0 Ah"))
-        self.assertLessEqual(len(sett), 7)
+        self.assertEqual(sett["Akü Sayısı"], "2 Adet")
+        self.assertLessEqual(len(sett), 10)
 
     def test_yazma_grubu_adlari_degerleri_acar_ve_baglar(self):
         pid = self.ekle("06019R2100", "06019R2101")

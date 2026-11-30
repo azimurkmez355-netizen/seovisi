@@ -186,7 +186,23 @@ class Ozellik(unittest.TestCase):
                     [("Akü gerilimi", "18,0 V"), ("Tork kademeleri", "21"), ("Mandren tipi", "Anahtarsız")],
                     ["2 x EXBA 18V 4.0Ah akü", "1 x EXAL18V-160 şarj cihazı"])
         self.assertEqual(o, {"Seri": "Expert", "Ürün Türü": "Delme Vidalama Makinesi", "Güç Kaynağı": "Akülü",
-                             "Voltaj": "18 V", "Paket": "Akü ve Şarj Cihazlı Set", "Akü Kapasitesi": "4,0 Ah"})
+                             "Voltaj": "18 V", "Paket": "Akü ve Şarj Cihazlı Set", "Akü Kapasitesi": "4,0 Ah",
+                             "Akü Sayısı": "2 Adet"})
+
+    def test_ture_gore_temel_teknik_degerler_sade(self):
+        o = self.oz("EXPERT EXSR18V-150 Akülü Delme/Vidalama Makinesi", "EXSR18V-150",
+                    [("Akü gerilimi", "18,0 V"), ("Tork (yumuşak/sert/maks.)", "84/100/150 Nm"),
+                     ("Mandren çapı, min./maks.", "1,5 / 13 mm"), ("Tork kademeleri", "25"), ("BITURBO", "Evet")])
+        self.assertEqual((o["Maks. Tork"], o["Mandren Çapı"]), ("150 Nm", "13 mm"))
+        self.assertNotIn("Tork kademeleri", o)
+        k = self.oz("EXPERT EXDX18V-210 Darbeli Somun Sıkma Makinesi", "EXDX18V-210",
+                    [("Tork, maks.", "210 Nm"), ("Uç girişi", "1/4\" altıgen Uni, 1/2'' Kare")])
+        self.assertEqual((k["Maks. Tork"], k["Uç Girişi"]), ("210 Nm", '1/4" Altıgen, 1/2" Kare'))
+        g = self.oz("EXPERT EXWS30-230B Taşlama Makinesi", "EXWS30-230B", [("Nominal giriş gücü", "2.800 W")])
+        self.assertEqual(g["Motor Gücü"], "2800 W")
+        lz = self.oz("EXPERT EXLL18V-120-33CG Çizgi Lazeri", "EXLL18V-120-33CG", [("Lazer diyodu", "500 – 540 nm, < 10mW")])
+        self.assertEqual(lz["Lazer Rengi"], "Yeşil")
+        self.assertNotIn("Paket", lz)                                         # kutu içeriği akü göstermiyor: bilinmez
 
     def test_kablolu_taslama_disk_capi(self):
         o = self.oz("EXPERT EXWS30-230B Taşlama Makinesi", "EXWS30-230B",
@@ -204,8 +220,8 @@ class Ozellik(unittest.TestCase):
         self.assertEqual(self.oz("EXPERT EXBA18V-80 Akü Grubu", "EXBA18V-80", [("Akü gerilimi", "18,0 V")]),
                          {"Seri": "Expert", "Ürün Türü": "Akü Grubu", "Voltaj": "18 V", "Akü Kapasitesi": "8,0 Ah"})
         o = self.oz("2x EXBA18V-150 + EXAL18V-160 Başlangıç seti", "Set 2x EXBA18V-150 + EXAL18V-160")
-        self.assertEqual((o["Ürün Türü"], o["Akü Kapasitesi"], o["Seri"]),
-                         ("Akü ve Şarj Cihazı Başlangıç Seti", "15,0 Ah", "Expert"))
+        self.assertEqual((o["Ürün Türü"], o["Akü Kapasitesi"], o["Seri"], o["Akü Sayısı"]),
+                         ("Akü ve Şarj Cihazı Başlangıç Seti", "15,0 Ah", "Expert", "2 Adet"))
 
     def test_acili_tur_tek_secenekte_bulusur(self):
         a = self.oz("EXPERT EXNH18V-90MR Akülü Çerçeve Çivi Çakma Makinesi (21°)", "EXNH18V-90MR")

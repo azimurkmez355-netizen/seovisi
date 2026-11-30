@@ -92,7 +92,7 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
 | `kelime.py` | Blog hedef kelimesi araştırması: ürün adından adaylar, Google arama önerileri (hız sınırı, hata kesici), yerel puan, yamyamlaşma cezası. |
 | `kalite.py` | seovisi kalite kapısı: kendi SEO puanı, Türkçe okunabilirlik (Ateşman), meta / içerik özgünlüğü (MinHash dizini), sınırlar (`SINIRLAR`). Yalnızca hesaplar. |
 | `urun_ekle.py` | Excel'den ürün ekleme: xlsx okuma (zipfile + XML), satır denetimi (stok kodu, EAN, fiyat), üretici (Bosch Professional) sayfasından barkod, teknik veri, kutu içeriği, öne çıkan özellikler; ad, hedef kelime, kaynak açıklama. Yalnızca hesaplar. |
-| `ozellik.py` | Ürün özellikleri (Ideasoft filtreleri): az ve ayırt edici [(ad, değer)]: seri, ürün türü, güç kaynağı, voltaj, paket, akü kapasitesi, disk çapı. Üreticinin teknik tablosu filtreye girmez. Yalnızca hesaplar. |
+| `ozellik.py` | Ürün özellikleri (Ideasoft filtreleri): ayırt edici [(ad, değer)]: seri, ürün türü, güç kaynağı, voltaj, paket, akü kapasitesi / sayısı ve türe göre birkaç temel teknik değer (`_temel`). Üreticinin bütün teknik tablosu filtreye girmez. Yalnızca hesaplar. |
 | `profil.py` | Mağaza profili (mağaza adı, varsayılan marka) ve Türkçe ekler (`loc`, `gen`). |
 | `ui/index.html` | Tek sayfalık panel; saf JS (`$`, `api`, `post`, `ask`, `show`). Bütün betik tek kapsamda: yeni üst düzey ad ve öğe kimliği var olanlarla çakışmamalı (`test_panel.py`). |
 | `ui/giris.html` | Mağaza giriş sayfası (sunucu kipi, oturumsuz `/`). Koyu, hareketli; `login_page()` hata iletisini `HATA_ALANI` yerine yazar (dosyada bu ad tek kez geçmeli). Çerçeve içi kapı girişi betiği buradadır. |
@@ -318,9 +318,11 @@ yeni bir işe başlamadan önce oraya bak ve biten maddeleri [x] yap.
 - Ürün ekle sayfasının 4. bölümü (`uo` önekli). Yalnızca seovisi'nin eklediği ürünler (`yeniurun` durum eklendi); tablo `ozellik`
   (durum: hazir | yazildi | hata | kaldirildi; liste [(ad, değer)], yazilan [(ad_id, [değer_id])]).
 - Hazırlama (`oz_hazirla_bir`) üreticinin sayfasını yeniden okur, mağazaya yazmaz. Filtre müşterinin ürünü bulması içindir:
-  ürün başına en çok 7 sade özellik (Seri, Ürün Türü (Akülü ve parantezler atılır), Güç Kaynağı, Voltaj (mağazadaki elle açılmış
-  ad; modelin akü platformundan, ölçü aletinin ölçtüğü gerilim değil), Paket, Akü Kapasitesi, taşlamada Disk Çapı). Üreticinin
-  bütün teknik tablosu ilk denemede filtreyi anlaşılmaz yaptı (kullanıcı istemedi); eklenmez (`test_urun_ekle.Ozellik`).
+  ürün başına 2–9 sade özellik: Seri, Ürün Türü (Akülü ve parantezler atılır), Güç Kaynağı, Voltaj (mağazadaki elle açılmış
+  ad; modelin akü platformundan, ölçü aletinin ölçtüğü gerilim değil), Paket, Akü Kapasitesi, Akü Sayısı ve türe göre temel
+  değerler (maks. tork, mandren, uç girişi, darbe enerjisi, motor gücü, disk / bıçak çapı, kesme derinliği, çivi, lazer rengi,
+  ölçüm mesafesi; '36/65/- Nm' → '65 Nm'). Kullanıcı ne bütün teknik tabloyu (ilk deneme, anlaşılmaz) ne de 5 özelliği (az)
+  istedi; bu orta düzey korunmalı (`test_urun_ekle.Ozellik`).
 - Yazma (`oz_yaz_bir`, `/api/ozellik/yaz`, paket özelliği `urun_ekle`): grup ayarı `ozellik_grup` (varsayılan "Elektrikli El
   Aletleri"; yoksa açılır), eksik ad / değer `_OzSozluk` ile bir kez açılır. `API.urun_ozellik_yaz`: PUT products,
   `specGroup: {id, specNames: [{id, specValues: [{id}]}]}`; ürünün önceki özelliklerinin yerine geçer (Ideasoft okumada
