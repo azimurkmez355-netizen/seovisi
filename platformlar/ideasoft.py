@@ -235,8 +235,7 @@ class Ideasoft(Platform):
         return self.call("POST", "products", body=kayit) or {}
 
     # Yeni ürünün kaydına örnek üründen kopyalanan alanlar (para birimi, KDV, marka, garanti, havale indirimi, stok birimi)
-    URUN_ORNEK_ALANLAR = ("currency", "tax", "taxIncluded", "brand", "warranty", "moneyOrderDiscount", "stockTypeLabel",
-                          "discountType")
+    URUN_ORNEK_ALANLAR = ("currency", "tax", "taxIncluded", "brand", "warranty", "moneyOrderDiscount", "stockTypeLabel")
 
     def yeni_urun_kaydi(self, ornek, alanlar):
         """Yeni ürünün kaydı: örnek üründen URUN_ORNEK_ALANLAR, üstüne ortak alanlar
@@ -244,9 +243,11 @@ class Ideasoft(Platform):
         k = {a: copy.deepcopy(ornek[a]) for a in self.URUN_ORNEK_ALANLAR if a in (ornek or {})}
         k.update(name=alanlar["ad"], sku=alanlar["stok_kodu"], barcode=alanlar.get("barkod") or "",
                  price1=alanlar["fiyat"], stockAmount=alanlar.get("stok", 0), status=1 if alanlar.get("aktif", True) else 0,
-                 discount=0, categories=[{"id": c} for c in alanlar.get("kategoriler") or []],
+                 discount=0, discountType=1, categories=[{"id": c} for c in alanlar.get("kategoriler") or []],
                  slug=alanlar.get("slug") or "", pageTitle=alanlar.get("sayfa_basligi") or "",
                  metaDescription=alanlar.get("meta_aciklama") or "", metaKeywords=alanlar.get("anahtar_kelimeler") or "")
+        # indirim yok: yüzde (discountType 1) %0. discountType 0'da discount indirimli fiyatın kendisidir; 0 gönderilirse
+        # Ideasoft "Discounted price can not be equal or below zero" der (2026-11-30, Ustapazar).
         if "fullName" in (ornek or {}):
             k["fullName"] = alanlar["ad"]
         return k

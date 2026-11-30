@@ -357,6 +357,8 @@ class SahteMagaza:
         if method == "GET" and parts[0] == "products" and len(parts) == 2:
             return copy.deepcopy(self.urunler[int(parts[1])])
         if method == "POST" and parts == ["products"]:
+            if not int(body.get("discountType") or 0) and float(body.get("discount") or 0) <= 0:   # Ideasoft'un gerçek cevabı
+                raise app.ApiError(400, '{"code":400,"errorMessage":"Discounted price can not be equal or below zero."}')
             self.sira += 1
             p = dict(copy.deepcopy(body), id=self.sira)
             if self.fiyat_boz:
@@ -461,6 +463,7 @@ class UrunEkleme(unittest.TestCase):
         self.assertEqual((u["currency"], u["brand"], u["tax"], u["taxIncluded"]), (ORNEK["currency"], ORNEK["brand"], 20, 1))
         self.assertEqual(u["targetKeyword"], p["kelime"])
         self.assertNotIn("shortDetails", u)                       # GTİP örnekten kopyalanmaz
+        self.assertEqual((u["discount"], u["discountType"]), (0, 1))   # indirim yok (yüzde %0)
         self.assertEqual(next(iter(self.api.detaylar.values()))["details"], p["html"])
         self.assertEqual(len(self.api.gorseller), 3)
         self.assertEqual([g["sortOrder"] for g in self.api.gorseller], [1, 2, 3])
@@ -497,6 +500,15 @@ class UrunEkleme(unittest.TestCase):
         self.assertEqual(app.ue_pasif("1600A036ZB")[0], "hata")   # seovisi'nin eklemediği ürün
         self.assertNotIn("/api/urun_ekle/pasif", app.WRITE_ROUTES)
         self.assertEqual(app.WRITE_ROUTES["/api/urun_ekle/ekle"], "urun_ekle")
+
+    def test_reddedilen_urun_yeniden_hazirlanabilir(self):
+        self.hazirla()
+        app.DBI.x("UPDATE yeniurun SET durum='hata', mesaj='HTTP 400' WHERE sku='06019R2100'")   # Ideasoft reddetti, ürün açılmadı
+        app.DBI.x("UPDATE yeniurun SET durum='hata', pid=55 WHERE sku='06019R2101'")              # açıldı ama tutmadı
+        with mock.patch.object(app, "spawn", lambda *a: None):
+            app.UEKLE.start("hazirla")
+        self.assertEqual(app.UEKLE.todo, 2)                       # 06019R2100 ve 1600A036ZB; açılmış olan hariç
+        app.UEKLE.running = False
 
     def test_yeniden_yukleme_eklenenleri_korur(self):
         self.hazirla()

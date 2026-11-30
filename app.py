@@ -4524,7 +4524,9 @@ class UrunEkle:
         if self.running:
             return "Başka bir ürün ekleme işi sürüyor."
         durumlar = ("bekliyor", "hazir", "var", "sorunlu") if kind == "hazirla" else ("hazir",)
-        rows = [r["sku"] for r in DBI.q(f"SELECT sku FROM yeniurun WHERE durum IN ({','.join('?' * len(durumlar))}) "
+        # hazırlamada: mağazada hiç açılmamış hatalı ürünler de (Ideasoft eklemeyi reddettiyse) yeniden hazırlanır
+        ek = " OR (durum='hata' AND pid IS NULL)" if kind == "hazirla" else ""
+        rows = [r["sku"] for r in DBI.q(f"SELECT sku FROM yeniurun WHERE durum IN ({','.join('?' * len(durumlar))}){ek} "
                                         "ORDER BY sira", durumlar)]
         if skus:
             rows = [s for s in rows if s in set(skus)]
