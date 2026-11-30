@@ -9,6 +9,7 @@ from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import urun_ekle as UE  # noqa: E402
+import ozellik as OZ  # noqa: E402
 
 
 def xlsx(sayfalar):
@@ -172,6 +173,45 @@ class AdVeKelime(unittest.TestCase):
         self.assertEqual(UE.tur_adi("EXPERT EXWS18V-15S Taşlama Makinesi", "EXWS18V-15S"), "Akülü Taşlama Makinesi")
         self.assertEqual(UE.tur_adi("EXPERT EXWS20-125SB Taşlama Makinesi", "EXWS20-125SB"), "Taşlama Makinesi")
         self.assertEqual(UE.tur_adi("EXPERT EXLL18V-120-33CG Çizgi Lazeri", "EXLL18V-120-33CG"), "Çizgi Lazeri")
+
+
+class Ozellik(unittest.TestCase):
+    """Filtre özellikleri: az, sade ve ürünler arasında ayırt edici; teknik tablo filtreye girmez."""
+
+    def oz(self, ad, model, teknik=(), kapsam=()):
+        return dict(OZ.cikar({"ad": ad, "model": model}, {"ad": ad, "teknik": list(teknik), "kapsam": list(kapsam)}))
+
+    def test_akulu_set(self):
+        o = self.oz("EXPERT EXSR18V-90 Akülü Delme/Vidalama Makinesi", "EXSR18V-90",
+                    [("Akü gerilimi", "18,0 V"), ("Tork kademeleri", "21"), ("Mandren tipi", "Anahtarsız")],
+                    ["2 x EXBA 18V 4.0Ah akü", "1 x EXAL18V-160 şarj cihazı"])
+        self.assertEqual(o, {"Seri": "Expert", "Ürün Türü": "Delme Vidalama Makinesi", "Güç Kaynağı": "Akülü",
+                             "Voltaj": "18 V", "Paket": "Akü ve Şarj Cihazlı Set", "Akü Kapasitesi": "4,0 Ah"})
+
+    def test_kablolu_taslama_disk_capi(self):
+        o = self.oz("EXPERT EXWS30-230B Taşlama Makinesi", "EXWS30-230B",
+                    [("Nominal giriş gücü", "2800 W"), ("Disk çapı", "230 mm")])
+        self.assertEqual((o["Ürün Türü"], o["Güç Kaynağı"], o["Disk Çapı"]),
+                         ("Taşlama Makinesi", "Elektrikli (Kablolu)", "230 mm"))
+        self.assertNotIn("Voltaj", o)
+        self.assertNotIn("Paket", o)
+
+    def test_olcu_aletinin_olctugu_gerilim_voltaj_sayilmaz(self):
+        o = self.oz("EXPERT EXVT1000-17 Voltaj Test Cihazı", "EXVT1000-17", [("AC gerilimi", "12 – 1000 V")])
+        self.assertEqual(o, {"Seri": "Expert", "Ürün Türü": "Voltaj Test Cihazı"})
+
+    def test_aku_ve_baslangic_seti(self):
+        self.assertEqual(self.oz("EXPERT EXBA18V-80 Akü Grubu", "EXBA18V-80", [("Akü gerilimi", "18,0 V")]),
+                         {"Seri": "Expert", "Ürün Türü": "Akü Grubu", "Voltaj": "18 V", "Akü Kapasitesi": "8,0 Ah"})
+        o = self.oz("2x EXBA18V-150 + EXAL18V-160 Başlangıç seti", "Set 2x EXBA18V-150 + EXAL18V-160")
+        self.assertEqual((o["Ürün Türü"], o["Akü Kapasitesi"], o["Seri"]),
+                         ("Akü ve Şarj Cihazı Başlangıç Seti", "15,0 Ah", "Expert"))
+
+    def test_acili_tur_tek_secenekte_bulusur(self):
+        a = self.oz("EXPERT EXNH18V-90MR Akülü Çerçeve Çivi Çakma Makinesi (21°)", "EXNH18V-90MR")
+        b = self.oz("EXPERT EXNH18V-90MD Akülü Çerçeve Çivi Çakma Makinesi (30-34°)", "EXNH18V-90MD")
+        self.assertEqual(a["Ürün Türü"], b["Ürün Türü"])
+        self.assertEqual(a["Paket"], "Solo (Akü ve Şarj Cihazı Hariç)")
 
 
 if __name__ == "__main__":

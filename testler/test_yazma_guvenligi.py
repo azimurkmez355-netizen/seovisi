@@ -586,10 +586,13 @@ class UrunOzellik(_UrunTaban):
         self.assertEqual(len(self.api.yazmalar()), once)
         solo = dict(json.loads(self.ozellik("06019R2100")["liste"]))
         sett = dict(json.loads(self.ozellik("06019R2101")["liste"]))
-        self.assertEqual((solo["Seri"], solo["Akü gerilimi"], solo["Tork kademeleri"]), ("Expert", "18,0 V", "21"))
-        self.assertNotIn("Titreşim emisyon değeri ah", solo)
+        self.assertEqual((solo["Seri"], solo["Ürün Türü"], solo["Güç Kaynağı"], solo["Voltaj"]),
+                         ("Expert", "Delme Vidalama Makinesi", "Akülü", "18 V"))
+        self.assertNotIn("Tork kademeleri", solo)                           # teknik tablo filtreye girmez
+        self.assertNotIn("Akü Kapasitesi", solo)
         self.assertTrue(solo["Paket"].startswith("Solo"))
-        self.assertEqual((sett["Paket"], sett["Pakette Akü"]), ("Akü ve Şarj Cihazlı Set", "2 x 4,0 Ah"))
+        self.assertEqual((sett["Paket"], sett["Akü Kapasitesi"]), ("Akü ve Şarj Cihazlı Set", "4,0 Ah"))
+        self.assertLessEqual(len(sett), 7)
 
     def test_yazma_grubu_adlari_degerleri_acar_ve_baglar(self):
         pid = self.ekle("06019R2100", "06019R2101")
@@ -604,7 +607,7 @@ class UrunOzellik(_UrunTaban):
         self.assertEqual([x["name"] for x in g.values()], ["Elektrikli El Aletleri"])
         adlar = [x["name"] for x in self.api.spec["spec_names"].values()]
         self.assertEqual(len(adlar), len(set(adlar)))                         # aynı ad ikinci üründe yeniden açılmaz
-        v18 = [k for k, x in self.api.spec["spec_values"].items() if x["name"] == "18,0 V"]
+        v18 = [k for k, x in self.api.spec["spec_values"].items() if x["name"] == "18 V"]
         self.assertEqual(len(v18), 1)
         self.assertEqual({p for p, d in self.api.bag.items() if v18[0] in d}, set(pid.values()))
         for p in pid.values():                                                # başka hiçbir alan değişmedi
@@ -616,8 +619,8 @@ class UrunOzellik(_UrunTaban):
     def test_var_olan_grup_ve_ad_kullanilir(self):
         self.ekle("06019R2100")
         self.api.spec["spec_groups"][10] = {"id": 10, "name": "elektrikli el aletleri"}
-        self.api.spec["spec_names"][11] = {"id": 11, "name": "Akü Gerilimi", "specGroup": {"id": 10}}
-        self.api.spec["spec_values"][12] = {"id": 12, "name": "18,0 V", "specName": {"id": 11}}
+        self.api.spec["spec_names"][11] = {"id": 11, "name": "voltaj", "specGroup": {"id": 10}}
+        self.api.spec["spec_values"][12] = {"id": 12, "name": "18 v", "specName": {"id": 11}}
         app.oz_hazirla_bir("06019R2100")
         durum, msg = app.oz_yaz_bir("06019R2100", app._OzSozluk(app.oz_grup_adi()))
         self.assertEqual(durum, "yazildi", msg)
